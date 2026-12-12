@@ -231,3 +231,26 @@ export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
     },
   };
 }
+
+/**
+ * Turn a SpeechRecognition error code into a message a patient can act on.
+ * Returns null for codes that are not worth showing (silence, user stopped).
+ */
+export function describeMicError(code: string): string | null {
+  switch (code) {
+    case "no-speech":
+    case "aborted":
+      return null;
+    case "not-allowed":
+    case "service-not-allowed":
+      return "Please allow microphone access in your browser, or type your question below.";
+    case "audio-capture":
+      return "No microphone was found. Please check that one is connected, or type your question below.";
+    case "network":
+      return "Voice input needs an internet connection. Please try again, or type your question below.";
+    case "language-not-supported":
+      return "Voice input does not support this language. Please type your question below.";
+    default:
+      return "Voice input ran into a problem. Please try again, or type your question below.";
+  }
+}

@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { Mic, MicOff, Phone, Volume2, VolumeX } from "lucide-react";
-import { createSpeaker, type Speaker } from "@/lib/speech";
+import { createSpeaker, describeMicError, type Speaker } from "@/lib/speech";
 
 interface Message {
   role: "user" | "assistant";
@@ -44,10 +44,25 @@ interface SpeechRecognition extends EventTarget {
   onend: (() => void) | null;
 }
 
+function subscribeNever() {
+  return () => {};
+}
+
+function hasSpeechRecognition(): boolean {
+  const w = window as Window & {
+    SpeechRecognition?: unknown;
+    webkitSpeechRecognition?: unknown;
+  };
+  return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
+}
+
 export default function Home() {
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [voiceRepliesOn, setVoiceRepliesOn] = useState(true);
+  const [typedText, setTypedText] = useState("");
+  // Firefox and some other browsers have no speech recognition; the server render assumes it exists.
+  const micSupported = useSyncExternalStore(subscribeNever, hasSpeechRecognition, () => true);
   const [messages, setMessages] = useState<Message[]>([]);
   const [currentTranscript, setCurrentTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -138,7 +153,7 @@ export default function Home() {
 
   const startListening = useCallback(() => {
     if (!recognitionRef.current) {
-      setError("Speech recognition not available");
+      setError("Voice input is not available in this browser. Please type your question below.");
       return;
     }
 
@@ -152,7 +167,7 @@ export default function Home() {
       setError(null);
     } catch (error) {
       console.error("Error starting recognition:", error);
-      setError("Failed to start listening");
+      setError("Could not start voice input. Please try again, or type your question below.");
     }
   }, [stopSpeaking]);
 
@@ -295,11 +310,14 @@ export default function Home() {
       };
 
       recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-        console.error("Speech recognition error:", event.error);
-        if (event.error === "no-speech") {
+        const message = describeMicError(event.error);
+        if (message === null) {
           return;
         }
-        setError(`Speech recognition error: ${event.error}`);
+        console.error("Speech recognition error:", event.error);
+        setError(message);
+        // Update the ref now so onend does not restart a recognizer that just failed.
+        isListeningRef.current = false;
         setIsListening(false);
       };
 
@@ -318,6 +336,21 @@ export default function Home() {
       recognition?.stop();
       speaker.cancel();
     };
+  }, []);
+
+  const submitTyped = useCallback(
+    (event: React.FormEvent) => {
+      event.preventDefault();
+      const text = typedText.trim();
+      if (!text || isProcessingRef.current) return;
+      setTypedText("");
+      handleUserSpeechRef.current(text);
+    },
+    [typedText]
+  );
+
+  const askSample = useCallback((question: string) => {
+    handleUserSpeechRef.current(question);
   }, []);
 
   const toggleListening = useCallback(() => {
@@ -340,7 +373,7 @@ export default function Home() {
             </h1>
           </div>
           <p className="text-gray-600 text-lg">
-            Voice-enabled healthcare receptionist. Click the mic to start.
+            Healthcare receptionist you can talk to or type to.
           </p>
         </div>
 
@@ -510,10 +543,32 @@ export default function Home() {
 
           {/* Controls */}
           <div className="bg-white border-t border-gray-200 p-6">
+            <form onSubmit={submitTyped} className="flex gap-2 mb-6">
+              <input
+                type="text"
+                value={typedText}
+                onChange={(event) => setTypedText(event.target.value)}
+                placeholder="Type your question here"
+                aria-label="Type your question"
+                maxLength={1000}
+                autoComplete="off"
+                disabled={isProcessing}
+                className="flex-1 rounded-full border border-gray-300 px-5 py-3 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-gray-100"
+              />
+              <button
+                type="submit"
+                disabled={isProcessing || !typedText.trim()}
+                className="rounded-full bg-indigo-600 px-6 py-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                Send
+              </button>
+            </form>
             <div className="flex items-center justify-center gap-4">
               {/* Mic Button */}
+              {micSupported && (
               <button
                 onClick={toggleListening}
+                aria-label={isListening ? "Stop listening" : "Start listening"}
                 disabled={isProcessing || !apiKeyStatus?.hasKey}
                 className={`w-20 h-20 rounded-full flex items-center justify-center transition-all transform hover:scale-110 disabled:opacity-50 disabled:cursor-not-allowed ${
                   isListening
@@ -527,6 +582,7 @@ export default function Home() {
                   <Mic className="w-10 h-10 text-white" />
                 )}
               </button>
+              )}
 
               {/* Spoken replies on/off */}
               <button
@@ -566,8 +622,10 @@ export default function Home() {
                   <span className="text-orange-600 font-semibold">
                     Speaking... You can interrupt anytime
                   </span>
+                ) : micSupported ? (
+                  "Type a question above, or click the microphone to speak"
                 ) : (
-                  "Click the microphone to start"
+                  "Voice input is not supported in this browser. Type your question above."
                 )}
               </p>
             </div>
@@ -581,9 +639,22 @@ export default function Home() {
               Sample Questions
             </h3>
             <ul className="text-sm text-gray-600 space-y-1">
-              <li>What are your clinic hours?</li>
-              <li>Do you accept insurance?</li>
-              <li>I need to book an appointment</li>
+              {[
+                "What are your clinic hours?",
+                "Do you accept insurance?",
+                "I need to book an appointment",
+              ].map((question) => (
+                <li key={question}>
+                  <button
+                    type="button"
+                    onClick={() => askSample(question)}
+                    disabled={isProcessing}
+                    className="text-left text-indigo-700 hover:underline disabled:opacity-50"
+                  >
+                    {question}
+                  </button>
+                </li>
+              ))}
             </ul>
           </div>
           <div className="bg-white rounded-lg shadow p-4">
@@ -591,7 +662,7 @@ export default function Home() {
               Features
             </h3>
             <ul className="text-sm text-gray-600 space-y-1">
-              <li>Real-time voice conversation</li>
+              <li>Speak or type your questions</li>
               <li>RAG-powered responses</li>
               <li>Interrupt anytime (barge-in)</li>
             </ul>

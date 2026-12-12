@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createSpeaker, splitIntoChunks } from "../../lib/speech";
+import { createSpeaker, describeMicError, splitIntoChunks } from "../../lib/speech";
 
 type FakeUtterance = {
   text: string;
@@ -185,5 +185,28 @@ describe("createSpeaker", () => {
     expect(speaker.isSupported()).toBe(false);
     expect(speaker.speak("Hi there.", { onError })).toBe(false);
     expect(onError).toHaveBeenCalledWith("unsupported");
+  });
+});
+
+describe("describeMicError", () => {
+  it("explains a blocked microphone and points to typing", () => {
+    expect(describeMicError("not-allowed")).toBe(
+      "Please allow microphone access in your browser, or type your question below."
+    );
+    expect(describeMicError("service-not-allowed")).toContain("allow microphone access");
+  });
+
+  it("covers the other common errors without raw error codes", () => {
+    for (const code of ["audio-capture", "network", "language-not-supported", "something-new"]) {
+      const message = describeMicError(code);
+      expect(message).toBeTruthy();
+      expect(message).toContain("type your question below");
+      expect(message).not.toContain(code);
+    }
+  });
+
+  it("stays quiet for silence and user-initiated stops", () => {
+    expect(describeMicError("no-speech")).toBeNull();
+    expect(describeMicError("aborted")).toBeNull();
   });
 });
