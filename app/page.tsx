@@ -84,6 +84,7 @@ export default function Home() {
   const isSpeakingRef = useRef(false);
   // Handlers live in refs so the one-time speech setup below never has to re-run.
   const handleUserSpeechRef = useRef<(transcript: string) => void>(() => {});
+  const conversationRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     isListeningRef.current = isListening;
@@ -262,6 +263,12 @@ export default function Home() {
     handleUserSpeechRef.current = handleUserSpeech;
   }, [handleUserSpeech]);
 
+  // Keep the newest message (and its booking card) in view inside the chat panel.
+  useEffect(() => {
+    const panel = conversationRef.current;
+    if (panel) panel.scrollTop = panel.scrollHeight;
+  }, [messages, isProcessing, currentTranscript, isTransferring]);
+
   // One-time speech setup. Nothing in here depends on state, so it never
   // re-runs and never cancels speech that is in progress.
   useEffect(() => {
@@ -405,7 +412,7 @@ export default function Home() {
         {/* Main Interface */}
         <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
           {/* Conversation Display */}
-          <div className="h-96 overflow-y-auto p-6 space-y-4 bg-gray-50">
+          <div ref={conversationRef} className="h-96 overflow-y-auto p-6 space-y-4 bg-gray-50">
             {messages.length === 0 ? (
               <div className="flex items-center justify-center h-full text-gray-400">
                 <div className="text-center">
