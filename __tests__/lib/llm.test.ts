@@ -1,0 +1,38 @@
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { getAvailableProvider } from "../../lib/rag/llm";
+
+describe("LLM Module", () => {
+  describe("getAvailableProvider", () => {
+    const originalOpenAI = process.env.OPENAI_API_KEY;
+    const originalGoogle = process.env.GOOGLE_API_KEY;
+
+    beforeEach(() => {
+      delete process.env.OPENAI_API_KEY;
+      delete process.env.GOOGLE_API_KEY;
+    });
+
+    afterEach(() => {
+      if (originalOpenAI) process.env.OPENAI_API_KEY = originalOpenAI;
+      if (originalGoogle) process.env.GOOGLE_API_KEY = originalGoogle;
+    });
+
+    it("should prefer OpenAI if both keys are set", () => {
+      process.env.OPENAI_API_KEY = "test-openai-key";
+      process.env.GOOGLE_API_KEY = "test-google-key";
+
+      expect(getAvailableProvider()).toBe("openai");
+    });
+
+    it("should use Google if only Google key is set", () => {
+      process.env.GOOGLE_API_KEY = "test-google-key";
+
+      expect(getAvailableProvider()).toBe("google");
+    });
+
+    it("should throw error if no keys are set", () => {
+      expect(() => getAvailableProvider()).toThrow(
+        "No LLM API key found. Set OPENAI_API_KEY or GOOGLE_API_KEY"
+      );
+    });
+  });
+});
