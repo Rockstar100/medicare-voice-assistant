@@ -1,0 +1,233 @@
+/**
+ * Browser text-to-speech helper.
+ *
+ * Handles the usual Web Speech API pitfalls:
+ * - voices load asynchronously (empty until "voiceschanged" in Chrome)
+ * - Chrome stops long utterances after roughly 15 seconds, so text is spoken
+ *   sentence by sentence in short chunks
+ * - speech must be unlocked by a user gesture, so prime() is called on the
+ *   first click or keypress
+ * - synth.cancel() is only called when something new actually replaces
+ *   speech that is still playing, never as a precaution
+ */
+
+export interface SpeakEvents {
+  onStart?: () => void;
+  onEnd?: () => void;
+  onError?: (reason: string) => void;
+}
+
+export interface SpeakerDeps {
+  getSynth?: () => SpeechSynthesis | null;
+  makeUtterance?: (text: string) => SpeechSynthesisUtterance;
+  /** Delay before speaking right after a cancel; Chrome can drop speech otherwise. */
+  restartDelayMs?: number;
+}
+
+export interface Speaker {
+  isSupported(): boolean;
+  prime(): void;
+  speak(text: string, events?: SpeakEvents): boolean;
+  cancel(): void;
+}
+
+const MAX_CHUNK_LENGTH = 160;
+
+/** Split text into sentence-sized chunks that stay under MAX_CHUNK_LENGTH. */
+export function splitIntoChunks(text: string, max = MAX_CHUNK_LENGTH): string[] {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (!clean) return [];
+
+  const sentences = clean.match(/[^.!?]+[.!?]*\s*/g) ?? [clean];
+  const chunks: string[] = [];
+  let current = "";
+
+  const push = (piece: string) => {
+    const trimmed = piece.trim();
+    if (trimmed) chunks.push(trimmed);
+  };
+
+  for (const sentence of sentences) {
+    if (sentence.length > max) {
+      push(current);
+      current = "";
+      // Break a very long sentence on commas, then on spaces.
+      let rest = sentence;
+      while (rest.length > max) {
+        let cut = rest.lastIndexOf(",", max);
+        if (cut < max / 2) cut = rest.lastIndexOf(" ", max);
+        if (cut <= 0) cut = max;
+        push(rest.slice(0, cut + 1));
+        rest = rest.slice(cut + 1);
+      }
+      current = rest;
+      continue;
+    }
+    if ((current + sentence).length > max) {
+      push(current);
+      current = sentence;
+    } else {
+      current += sentence;
+    }
+  }
+  push(current);
+  return chunks;
+}
+
+export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
+  const getSynth =
+    deps.getSynth ??
+    (() =>
+      typeof window !== "undefined" && "speechSynthesis" in window
+        ? window.speechSynthesis
+        : null);
+  const makeUtterance =
+    deps.makeUtterance ?? ((text: string) => new SpeechSynthesisUtterance(text));
+  const restartDelayMs = deps.restartDelayMs ?? 60;
+
+  let token = 0;
+  let primed = false;
+  let primeActive = false;
+  let voicesBound = false;
+  let voice: SpeechSynthesisVoice | null = null;
+  let finishActive: (() => void) | null = null;
+
+  function pickVoice() {
+    const synth = getSynth();
+    if (!synth) return;
+    const voices = synth.getVoices();
+    if (voices.length === 0) return;
+    voice =
+      voices.find((v) => v.lang === "en-US" && v.localService) ||
+      voices.find((v) => v.lang === "en-US") ||
+      voices.find((v) => v.lang.toLowerCase().startsWith("en")) ||
+      null;
+  }
+
+  function bindVoices() {
+    if (voicesBound) return;
+    const synth = getSynth();
+    if (!synth) return;
+    voicesBound = true;
+    pickVoice();
+    // Chrome returns an empty list until this event fires.
+    if (typeof synth.addEventListener === "function") {
+      synth.addEventListener("voiceschanged", pickVoice);
+    } else {
+      synth.onvoiceschanged = pickVoice;
+    }
+  }
+
+  return {
+    isSupported() {
+      return getSynth() !== null;
+    },
+
+    prime() {
+      if (primed) return;
+      const synth = getSynth();
+      if (!synth) return;
+      primed = true;
+      bindVoices();
+      try {
+        const utterance = makeUtterance(" ");
+        utterance.volume = 0;
+        primeActive = true;
+        const done = () => {
+          primeActive = false;
+        };
+        utterance.onend = done;
+        utterance.onerror = done;
+        synth.speak(utterance);
+        // Never let a stuck priming utterance block cancel() for long.
+        setTimeout(done, 1500);
+      } catch {
+        primeActive = false;
+      }
+    },
+
+    speak(text, events = {}) {
+      const synth = getSynth();
+      const chunks = splitIntoChunks(text);
+      if (!synth || chunks.length === 0) {
+        events.onError?.("unsupported");
+        return false;
+      }
+      bindVoices();
+
+      // Close out whatever was playing before.
+      if (finishActive) {
+        const previous = finishActive;
+        finishActive = null;
+        previous();
+      }
+
+      const mine = ++token;
+      // Only cancel when earlier speech is still playing or queued.
+      const mustCancel = (synth.speaking || synth.pending) && !primeActive;
+      if (mustCancel) synth.cancel();
+      if (synth.paused) synth.resume();
+
+      let index = 0;
+      let started = false;
+      let finished = false;
+
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        if (finishActive === finish) finishActive = null;
+        events.onEnd?.();
+      };
+      finishActive = finish;
+
+      const next = () => {
+        if (mine !== token) return;
+        if (index >= chunks.length) {
+          finish();
+          return;
+        }
+        const utterance = makeUtterance(chunks[index++]);
+        utterance.lang = "en-US";
+        utterance.rate = 1;
+        utterance.pitch = 1;
+        utterance.volume = 1;
+        if (voice) utterance.voice = voice;
+        utterance.onstart = () => {
+          if (mine !== token || started) return;
+          started = true;
+          events.onStart?.();
+        };
+        utterance.onend = () => next();
+        utterance.onerror = (event) => {
+          if (mine !== token) return;
+          const reason = (event as SpeechSynthesisErrorEvent).error || "error";
+          if (reason === "canceled" || reason === "interrupted") return;
+          token++;
+          events.onError?.(reason);
+          finish();
+        };
+        synth.speak(utterance);
+      };
+
+      if (mustCancel) {
+        setTimeout(next, restartDelayMs);
+      } else {
+        next();
+      }
+      return true;
+    },
+
+    cancel() {
+      const synth = getSynth();
+      token++;
+      if (synth && (synth.speaking || synth.pending) && !primeActive) {
+        synth.cancel();
+      }
+      if (finishActive) {
+        const previous = finishActive;
+        finishActive = null;
+        previous();
+      }
+    },
+  };
+}

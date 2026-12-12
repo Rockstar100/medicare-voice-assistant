@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import { Mic, MicOff, Phone, VolumeX } from "lucide-react";
+import { Mic, MicOff, Phone, Volume2, VolumeX } from "lucide-react";
+import { createSpeaker, type Speaker } from "@/lib/speech";
 
 interface Message {
   role: "user" | "assistant";
@@ -46,6 +47,7 @@ interface SpeechRecognition extends EventTarget {
 export default function Home() {
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voiceRepliesOn, setVoiceRepliesOn] = useState(true);
   const [messages, setMessages] = useState<Message[]>([]);
   const [currentTranscript, setCurrentTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -58,13 +60,30 @@ export default function Home() {
   } | null>(null);
 
   const recognitionRef = useRef<SpeechRecognition | null>(null);
-  const synthRef = useRef<SpeechSynthesis | null>(null);
-  const currentUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const speakerRef = useRef<Speaker | null>(null);
   const isListeningRef = useRef(isListening);
+  const isProcessingRef = useRef(false);
+  const messagesRef = useRef<Message[]>([]);
+  const voiceRepliesRef = useRef(true);
+  const isSpeakingRef = useRef(false);
+  // Handlers live in refs so the one-time speech setup below never has to re-run.
+  const handleUserSpeechRef = useRef<(transcript: string) => void>(() => {});
 
   useEffect(() => {
     isListeningRef.current = isListening;
   }, [isListening]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    voiceRepliesRef.current = voiceRepliesOn;
+  }, [voiceRepliesOn]);
+
+  useEffect(() => {
+    isSpeakingRef.current = isSpeaking;
+  }, [isSpeaking]);
 
   useEffect(() => {
     fetch("/api/health")
@@ -74,14 +93,47 @@ export default function Home() {
           setApiKeyStatus({ hasKey: true, provider: data.provider });
         } else {
           setApiKeyStatus({ hasKey: false });
-          setError(
-            "No API key configured. Please set OPENAI_API_KEY or GOOGLE_API_KEY in your .env file."
-          );
+          setError("The assistant is not configured right now. Please try again later.");
         }
       })
       .catch(() => {
         setError("Failed to check API configuration");
       });
+  }, []);
+
+  const stopSpeaking = useCallback(() => {
+    speakerRef.current?.cancel();
+    setIsSpeaking(false);
+  }, []);
+
+  const speakText = useCallback((text: string) => {
+    const speaker = speakerRef.current;
+    if (!speaker || !speaker.isSupported()) {
+      setError("Spoken replies are not available in this browser. You can still read the answers.");
+      return;
+    }
+    speaker.speak(text, {
+      onStart: () => setIsSpeaking(true),
+      onEnd: () => setIsSpeaking(false),
+      onError: (reason) => {
+        setIsSpeaking(false);
+        if (reason === "not-allowed") {
+          setError("Your browser blocked spoken replies. Click the Replay button on a reply to hear it.");
+        } else {
+          console.error("Speech synthesis error:", reason);
+        }
+      },
+    });
+  }, []);
+
+  const toggleVoiceReplies = useCallback(() => {
+    setVoiceRepliesOn((on) => {
+      if (on) {
+        speakerRef.current?.cancel();
+        setIsSpeaking(false);
+      }
+      return !on;
+    });
   }, []);
 
   const startListening = useCallback(() => {
@@ -90,9 +142,8 @@ export default function Home() {
       return;
     }
 
-    if (synthRef.current && isSpeaking) {
-      synthRef.current.cancel();
-      setIsSpeaking(false);
+    if (isSpeakingRef.current) {
+      stopSpeaking();
     }
 
     try {
@@ -103,7 +154,7 @@ export default function Home() {
       console.error("Error starting recognition:", error);
       setError("Failed to start listening");
     }
-  }, [isSpeaking]);
+  }, [stopSpeaking]);
 
   const stopListening = useCallback(() => {
     if (recognitionRef.current) {
@@ -113,42 +164,11 @@ export default function Home() {
     setCurrentTranscript("");
   }, []);
 
-  const speakText = useCallback((text: string) => {
-    if (!synthRef.current) {
-      setError("Text-to-speech not available");
-      return;
-    }
-
-    synthRef.current.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1.1;
-    utterance.pitch = 1.0;
-    utterance.volume = 1.0;
-
-    utterance.onstart = () => {
-      setIsSpeaking(true);
-      currentUtteranceRef.current = utterance;
-    };
-
-    utterance.onend = () => {
-      setIsSpeaking(false);
-      currentUtteranceRef.current = null;
-    };
-
-    utterance.onerror = (event) => {
-      console.error("Speech synthesis error:", event);
-      setIsSpeaking(false);
-      currentUtteranceRef.current = null;
-    };
-
-    synthRef.current.speak(utterance);
-  }, []);
-
   const handleUserSpeech = useCallback(
     async (transcript: string) => {
-      if (!transcript.trim() || isProcessing) return;
+      if (!transcript.trim() || isProcessingRef.current) return;
 
+      isProcessingRef.current = true;
       setIsProcessing(true);
       setCurrentTranscript("");
       setError(null); // Clear previous errors
@@ -158,11 +178,12 @@ export default function Home() {
         content: transcript,
         timestamp: new Date(),
       };
+      const history = messagesRef.current;
       setMessages((prev) => [...prev, userMessage]);
 
       try {
         // Send conversation history (last 10 turns = 20 messages)
-        const conversationHistory = messages.slice(-20).map((msg) => ({
+        const conversationHistory = history.slice(-20).map((msg) => ({
           role: msg.role,
           content: msg.content,
         }));
@@ -198,7 +219,9 @@ export default function Home() {
         };
         setMessages((prev) => [...prev, assistantMessage]);
 
-        speakText(data.response);
+        if (voiceRepliesRef.current) {
+          speakText(data.response);
+        }
 
         // Handle action taken
         if (data.actionTaken) {
@@ -213,81 +236,89 @@ export default function Home() {
         console.error("Error processing speech:", error);
         setError("Network error. Please check your connection and try again.");
       } finally {
+        isProcessingRef.current = false;
         setIsProcessing(false);
       }
     },
-    [isProcessing, speakText, messages]
+    [speakText]
   );
 
   useEffect(() => {
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      synthRef.current = window.speechSynthesis;
-    }
+    handleUserSpeechRef.current = handleUserSpeech;
+  }, [handleUserSpeech]);
 
-    if (typeof window !== "undefined") {
-      const SpeechRecognitionConstructor =
-        (window as Window & typeof globalThis & { 
-          SpeechRecognition?: new () => SpeechRecognition;
-          webkitSpeechRecognition?: new () => SpeechRecognition;
-        }).SpeechRecognition ||
-        (window as Window & typeof globalThis & { 
-          webkitSpeechRecognition?: new () => SpeechRecognition;
-        }).webkitSpeechRecognition;
+  // One-time speech setup. Nothing in here depends on state, so it never
+  // re-runs and never cancels speech that is in progress.
+  useEffect(() => {
+    const speaker = createSpeaker();
+    speakerRef.current = speaker;
 
-      if (SpeechRecognitionConstructor) {
-        const recognition = new SpeechRecognitionConstructor();
-        recognition.continuous = true;
-        recognition.interimResults = true;
-        recognition.lang = "en-US";
+    // Browsers only allow speech after a user gesture, so unlock it on the first one.
+    const unlock = () => speaker.prime();
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
 
-        recognition.onresult = (event: SpeechRecognitionEvent) => {
-          let interimTranscript = "";
-          let finalTranscript = "";
+    const SpeechRecognitionConstructor =
+      (window as Window & typeof globalThis & {
+        SpeechRecognition?: new () => SpeechRecognition;
+        webkitSpeechRecognition?: new () => SpeechRecognition;
+      }).SpeechRecognition ||
+      (window as Window & typeof globalThis & {
+        webkitSpeechRecognition?: new () => SpeechRecognition;
+      }).webkitSpeechRecognition;
 
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const transcript = event.results[i][0].transcript;
-            if (event.results[i].isFinal) {
-              finalTranscript += transcript + " ";
-            } else {
-              interimTranscript += transcript;
-            }
-          }
+    let recognition: SpeechRecognition | null = null;
+    if (SpeechRecognitionConstructor) {
+      recognition = new SpeechRecognitionConstructor();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = "en-US";
 
-          if (finalTranscript) {
-            handleUserSpeech(finalTranscript.trim());
+      recognition.onresult = (event: SpeechRecognitionEvent) => {
+        let interimTranscript = "";
+        let finalTranscript = "";
+
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalTranscript += transcript + " ";
           } else {
-            setCurrentTranscript(interimTranscript);
+            interimTranscript += transcript;
           }
-        };
+        }
 
-        recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-          console.error("Speech recognition error:", event.error);
-          if (event.error === "no-speech") {
-            return;
-          }
-          setError(`Speech recognition error: ${event.error}`);
-          setIsListening(false);
-        };
+        if (finalTranscript) {
+          handleUserSpeechRef.current(finalTranscript.trim());
+        } else {
+          setCurrentTranscript(interimTranscript);
+        }
+      };
 
-        recognition.onend = () => {
-          if (isListeningRef.current) {
-            recognition?.start();
-          }
-        };
+      recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
+        console.error("Speech recognition error:", event.error);
+        if (event.error === "no-speech") {
+          return;
+        }
+        setError(`Speech recognition error: ${event.error}`);
+        setIsListening(false);
+      };
 
-        recognitionRef.current = recognition;
-      }
+      recognition.onend = () => {
+        if (isListeningRef.current) {
+          recognition?.start();
+        }
+      };
+
+      recognitionRef.current = recognition;
     }
 
     return () => {
-      if (recognitionRef.current) {
-        recognitionRef.current.stop();
-      }
-      if (synthRef.current) {
-        synthRef.current.cancel();
-      }
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+      recognition?.stop();
+      speaker.cancel();
     };
-  }, [handleUserSpeech]);
+  }, []);
 
   const toggleListening = useCallback(() => {
     if (isListening) {
@@ -296,13 +327,6 @@ export default function Home() {
       startListening();
     }
   }, [isListening, startListening, stopListening]);
-
-  const stopSpeaking = useCallback(() => {
-    if (synthRef.current) {
-      synthRef.current.cancel();
-      setIsSpeaking(false);
-    }
-  }, []);
 
   return (
     <main className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4 md:p-8">
@@ -420,6 +444,17 @@ export default function Home() {
                       {message.role === "user" ? "You" : "MediCare Assistant"}
                     </p>
                     <p className="whitespace-pre-wrap">{message.content}</p>
+                    {message.role === "assistant" && (
+                      <button
+                        type="button"
+                        onClick={() => speakText(message.content)}
+                        aria-label="Replay this reply"
+                        className="mt-2 inline-flex items-center gap-1 text-xs text-indigo-700 hover:text-indigo-900"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                        Replay
+                      </button>
+                    )}
                     {message.sources && message.sources.length > 0 && (
                       <div className="mt-2 pt-2 border-t border-gray-200">
                         <p className="text-xs text-gray-500 mb-1">Sources:</p>
@@ -493,10 +528,27 @@ export default function Home() {
                 )}
               </button>
 
+              {/* Spoken replies on/off */}
+              <button
+                type="button"
+                onClick={toggleVoiceReplies}
+                aria-pressed={voiceRepliesOn}
+                aria-label={voiceRepliesOn ? "Turn spoken replies off" : "Turn spoken replies on"}
+                className={`flex items-center gap-2 px-4 py-2 rounded-full border text-sm font-medium transition-colors ${
+                  voiceRepliesOn
+                    ? "bg-indigo-50 border-indigo-300 text-indigo-700 hover:bg-indigo-100"
+                    : "bg-gray-100 border-gray-300 text-gray-600 hover:bg-gray-200"
+                }`}
+              >
+                {voiceRepliesOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                Voice replies: {voiceRepliesOn ? "On" : "Off"}
+              </button>
+
               {/* Stop Speaking Button */}
               {isSpeaking && (
                 <button
                   onClick={stopSpeaking}
+                  aria-label="Stop speaking"
                   className="w-16 h-16 rounded-full bg-orange-500 hover:bg-orange-600 flex items-center justify-center transition-all shadow-lg"
                 >
                   <VolumeX className="w-8 h-8 text-white" />
