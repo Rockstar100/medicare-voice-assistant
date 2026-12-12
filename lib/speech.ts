@@ -220,7 +220,7 @@ export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
     cancel() {
       const synth = getSynth();
       token++;
-      if (synth && (synth.speaking || synth.pending) && !primeActive) {
+      if (synth && (synth.speaking || synth.pending)) {
         synth.cancel();
       }
       if (finishActive) {

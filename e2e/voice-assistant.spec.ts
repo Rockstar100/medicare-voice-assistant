@@ -164,9 +164,12 @@ test.describe("MediCare Voice Assistant E2E", () => {
         paused: false,
         _currentUtterance: null as MockSpeechSynthesisUtterance | null,
         _wasCancelled: false,
+        cancelCount: 0,
+        spokenCount: 0,
 
         speak(utterance: MockSpeechSynthesisUtterance) {
           this.speaking = true;
+          this.spokenCount++;
           this._currentUtterance = utterance;
           this._wasCancelled = false;
           if (utterance.onstart) {
@@ -184,6 +187,7 @@ test.describe("MediCare Voice Assistant E2E", () => {
         },
 
         cancel() {
+          this.cancelCount++;
           this._wasCancelled = true;
           this.speaking = false;
           this._currentUtterance = null;
@@ -219,7 +223,7 @@ test.describe("MediCare Voice Assistant E2E", () => {
     await expect(page.locator("h1")).toContainText("MediCare Voice Assistant");
     await expect(page.getByText("Connected to Google Gemini")).toBeVisible();
 
-    const micButton = page.locator("button").first();
+    const micButton = page.getByRole("button", { name: /listening/i });
     await expect(micButton).toBeVisible();
     await expect(micButton).not.toBeDisabled();
   });
@@ -236,7 +240,7 @@ test.describe("MediCare Voice Assistant E2E", () => {
         "What are your clinic hours?";
     });
 
-    const micButton = page.locator("button").first();
+    const micButton = page.getByRole("button", { name: /listening/i });
     await micButton.click();
     
     // Target the latest assistant message specifically (not all occurrences)
@@ -255,7 +259,7 @@ test.describe("MediCare Voice Assistant E2E", () => {
         "Book appointment for Sarah Johnson on Monday at 2pm for annual physical";
     });
 
-    const micButton = page.locator("button").first();
+    const micButton = page.getByRole("button", { name: /listening/i });
     await micButton.click();
 
     // Use Playwright's auto-waiting for confirmation card
@@ -280,14 +284,14 @@ test.describe("MediCare Voice Assistant E2E", () => {
         "I need to speak to a human";
     });
 
-    const micButton = page.locator("button").first();
+    const micButton = page.getByRole("button", { name: /listening/i });
     await micButton.click();
 
     // Use Playwright's auto-waiting for transfer banner
     await expect(page.getByText(/Transferring to Front Desk/i)).toBeVisible({ timeout: 5000 });
   });
 
-  test("should support barge-in by canceling speech synthesis", async ({
+  test("should let the user interrupt a spoken reply", async ({
     page,
   }) => {
     await page.goto("/");
@@ -298,18 +302,14 @@ test.describe("MediCare Voice Assistant E2E", () => {
         "What are your hours?";
     });
 
-    const micButton = page.locator("button").first();
-    await micButton.click();
-    await page.waitForTimeout(500);
-
-    // Start second interaction (barge-in)
-    await page.evaluate(() => {
-      (window as typeof window & { _testTranscript?: string })._testTranscript =
-        "Tell me more";
-    });
+    const micButton = page.getByRole("button", { name: /listening/i });
     await micButton.click();
 
-    // Verify speech synthesis was cancelled
+    // Interrupt the reply while it is being spoken
+    const stopButton = page.getByRole("button", { name: "Stop speaking" });
+    await expect(stopButton).toBeVisible({ timeout: 5000 });
+    await stopButton.click();
+
     const wasCancelled = await page.evaluate(() => {
       return (
         window.speechSynthesis as typeof window.speechSynthesis & {
@@ -330,7 +330,7 @@ test.describe("MediCare Voice Assistant E2E", () => {
         "What are your clinic hours?";
     });
 
-    const micButton = page.locator("button").first();
+    const micButton = page.getByRole("button", { name: /listening/i });
     await micButton.click();
     await page.waitForTimeout(2500);
 
@@ -343,5 +343,63 @@ test.describe("MediCare Voice Assistant E2E", () => {
     const { existsSync } = await import("fs");
     const exists = existsSync("test-results/e2e-screenshot.png");
     expect(exists).toBe(true);
+  });
+
+  test("should answer a typed question", async ({ page }) => {
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+
+    const input = page.getByLabel("Type your question");
+    await expect(input).toBeVisible();
+    await input.fill("What are your clinic hours?");
+    await input.press("Enter");
+
+    await expect(page.getByText(/Monday through Friday/i).last()).toBeVisible({ timeout: 5000 });
+    await expect(input).toHaveValue("");
+  });
+
+  test("should speak the reply without cancelling it", async ({ page }) => {
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+
+    await page.getByLabel("Type your question").fill("What are your clinic hours?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(/Monday through Friday/i).last()).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(800);
+
+    const synth = await page.evaluate(() => {
+      const s = window.speechSynthesis as unknown as { cancelCount: number; spokenCount: number };
+      return { cancelCount: s.cancelCount, spokenCount: s.spokenCount };
+    });
+    expect(synth.spokenCount).toBeGreaterThan(0);
+    expect(synth.cancelCount).toBe(0);
+  });
+
+  test("should replay a reply and turn voice replies off", async ({ page }) => {
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+
+    const input = page.getByLabel("Type your question");
+    await input.fill("What are your clinic hours?");
+    await input.press("Enter");
+    await expect(page.getByText(/Monday through Friday/i).last()).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(800);
+
+    const spoken = () =>
+      page.evaluate(
+        () => (window.speechSynthesis as unknown as { spokenCount: number }).spokenCount
+      );
+    const afterReply = await spoken();
+
+    await page.getByRole("button", { name: "Replay this reply" }).click();
+    await expect.poll(spoken).toBeGreaterThan(afterReply);
+
+    await page.getByRole("button", { name: "Turn spoken replies off" }).click();
+    await page.waitForTimeout(700);
+    const afterOff = await spoken();
+    await input.fill("What are your clinic hours?");
+    await input.press("Enter");
+    await page.waitForTimeout(1000);
+    expect(await spoken()).toBe(afterOff);
   });
 });
