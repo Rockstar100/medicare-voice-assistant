@@ -1,0 +1,299 @@
+import { GoogleGenerativeAI } from "@google/generative-ai";
+import OpenAI from "openai";
+
+export type LLMProvider = "openai" | "google";
+
+interface Tool {
+  type: string;
+  function: {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+  };
+}
+
+interface ToolCall {
+  id: string;
+  type: string;
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export interface Message {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export function getAvailableProvider(): LLMProvider {
+  if (process.env.OPENAI_API_KEY) {
+    return "openai";
+  } else if (process.env.GOOGLE_API_KEY) {
+    return "google";
+  }
+  throw new Error("No LLM API key found. Set OPENAI_API_KEY or GOOGLE_API_KEY");
+}
+
+async function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Wraps a promise with a timeout
+ */
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  let timeoutHandle: NodeJS.Timeout;
+  
+  const timeoutPromise = new Promise<T>((_, reject) => {
+    timeoutHandle = setTimeout(() => {
+      reject(new Error(`Request timeout after ${timeoutMs}ms`));
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    clearTimeout(timeoutHandle!);
+  }
+}
+
+export async function generateResponse(
+  systemPrompt: string,
+  userMessage: string,
+  context: string,
+  tools?: Tool[],
+  conversationHistory?: Message[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  const provider = getAvailableProvider();
+  const maxRetries = 3;
+  const timeoutMs = 15000; // 15 second timeout
+  let lastError: Error | null = null;
+
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      const generatePromise = provider === "openai"
+        ? generateOpenAIResponse(systemPrompt, userMessage, context, tools, conversationHistory)
+        : generateGoogleResponse(systemPrompt, userMessage, context, tools, conversationHistory);
+
+      return await withTimeout(generatePromise, timeoutMs);
+    } catch (error) {
+      lastError = error as Error;
+      const errorMessage = lastError.message.toLowerCase();
+
+      // Check for quota errors - go straight to fallback for Google, don't waste retries
+      const isQuotaError =
+        errorMessage.includes("quota") ||
+        errorMessage.includes("free_tier") ||
+        errorMessage.includes("resource_exhausted");
+
+      if (isQuotaError && provider === "google") {
+        try {
+          const fallbackModel = process.env.GOOGLE_FALLBACK_MODEL || "gemini-3.5-flash";
+          console.log(`Quota exceeded, switching to ${fallbackModel}`);
+          const fallbackPromise = generateGoogleResponseWithModel(
+            systemPrompt,
+            userMessage,
+            context,
+            tools,
+            fallbackModel,
+            conversationHistory
+          );
+          return await withTimeout(fallbackPromise, timeoutMs);
+        } catch {
+          throw lastError;
+        }
+      }
+
+      // Check if it's a retryable error (rate limit, overload, timeout)
+      const isRetryable =
+        errorMessage.includes("503") ||
+        errorMessage.includes("429") ||
+        errorMessage.includes("high demand") ||
+        errorMessage.includes("overload") ||
+        errorMessage.includes("timeout");
+
+      if (!isRetryable || attempt === maxRetries - 1) {
+        // Not retryable or last attempt - try fallback model for Google
+        if (provider === "google" && attempt === maxRetries - 1) {
+          try {
+            const fallbackModel = process.env.GOOGLE_FALLBACK_MODEL || "gemini-3.5-flash";
+            console.log(`Falling back to ${fallbackModel} after ${attempt + 1} attempts`);
+            const fallbackPromise = generateGoogleResponseWithModel(
+              systemPrompt,
+              userMessage,
+              context,
+              tools,
+              fallbackModel,
+              conversationHistory
+            );
+            return await withTimeout(fallbackPromise, timeoutMs);
+          } catch {
+            throw lastError;
+          }
+        }
+        throw lastError;
+      }
+
+      // Retryable error - wait and retry with exponential backoff
+      const backoffMs = Math.pow(2, attempt) * 1000;
+      console.log(
+        `Retrying after ${backoffMs}ms (attempt ${attempt + 1}/${maxRetries}): ${errorMessage}`
+      );
+      await sleep(backoffMs);
+    }
+  }
+
+  throw lastError || new Error("Failed to generate response");
+}
+
+async function generateOpenAIResponse(
+  systemPrompt: string,
+  userMessage: string,
+  context: string,
+  tools?: Tool[],
+  conversationHistory?: Message[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  const openai = new OpenAI({
+    apiKey: process.env.OPENAI_API_KEY,
+  });
+
+  const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+    { role: "system", content: systemPrompt },
+  ];
+
+  // Add conversation history if provided
+  if (conversationHistory && conversationHistory.length > 0) {
+    conversationHistory.forEach((msg) => {
+      messages.push({
+        role: msg.role,
+        content: msg.content,
+      });
+    });
+  }
+
+  // Add current message with context
+  messages.push({
+    role: "user",
+    content: `Context from knowledge base:\n${context}\n\nUser question: ${userMessage}`,
+  });
+
+  // Use env var if set, otherwise default to gpt-6-luna (cost-effective)
+  const model = process.env.OPENAI_MODEL || "gpt-6-luna";
+
+  const params: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming = {
+    model,
+    messages,
+    temperature: 0.7,
+    max_tokens: 150,
+    ...(tools && tools.length > 0 && {
+      tools: tools as OpenAI.Chat.ChatCompletionTool[],
+      tool_choice: "auto",
+    }),
+  };
+
+  const completion = await openai.chat.completions.create(params);
+
+  const message = completion.choices[0].message;
+
+  const toolCalls: ToolCall[] | undefined = message.tool_calls
+    ?.filter((tc) => tc.type === "function")
+    .map((tc) => ({
+      id: tc.id,
+      type: tc.type,
+      function: {
+        name: tc.function.name,
+        arguments: tc.function.arguments,
+      },
+    }));
+
+  return {
+    response: message.content || "",
+    toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
+  };
+}
+
+async function generateGoogleResponseWithModel(
+  systemPrompt: string,
+  userMessage: string,
+  context: string,
+  tools: Tool[] | undefined,
+  modelName: string,
+  conversationHistory?: Message[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
+  
+  // Convert OpenAI-style tools to Gemini function declarations
+  const functionDeclarations = tools?.map((tool) => ({
+    name: tool.function.name,
+    description: tool.function.description,
+    parameters: {
+      type: "object" as const,
+      properties: (tool.function.parameters.properties as Record<string, unknown>) || {},
+      required: (tool.function.parameters.required as string[]) || [],
+    },
+  }));
+
+  const modelConfig: { model: string; tools?: unknown[] } = {
+    model: modelName,
+  };
+
+  if (functionDeclarations && functionDeclarations.length > 0) {
+    modelConfig.tools = [{ functionDeclarations }];
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const model = genAI.getGenerativeModel(modelConfig as any);
+
+  // Build prompt with conversation history
+  const promptParts = [systemPrompt, "", "Context from knowledge base:", context, ""];
+
+  if (conversationHistory && conversationHistory.length > 0) {
+    promptParts.push("Conversation history:");
+    conversationHistory.forEach((msg) => {
+      promptParts.push(`${msg.role === "user" ? "User" : "Assistant"}: ${msg.content}`);
+    });
+    promptParts.push("");
+  }
+
+  promptParts.push(`User question: ${userMessage}`, "", "Response (keep it concise and conversational for voice):");
+
+  const prompt = promptParts.join("\n");
+
+  const result = await model.generateContent(prompt);
+  const response = result.response;
+
+  // Check for function calls
+  const functionCalls = response.functionCalls();
+  const toolCalls: ToolCall[] = [];
+
+  if (functionCalls && functionCalls.length > 0) {
+    functionCalls.forEach((call) => {
+      toolCalls.push({
+        id: "call_" + Date.now() + "_" + Math.random().toString(36).substr(2, 9),
+        type: "function",
+        function: {
+          name: call.name,
+          arguments: JSON.stringify(call.args),
+        },
+      });
+    });
+  }
+
+  return {
+    response: response.text(),
+    toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+  };
+}
+
+async function generateGoogleResponse(
+  systemPrompt: string,
+  userMessage: string,
+  context: string,
+  tools?: Tool[],
+  conversationHistory?: Message[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  // Default to gemini-3.5-flash-lite (better free tier: 1500 req/day vs 20 for 3.8-flash)
+  const modelName = process.env.GOOGLE_MODEL || "gemini-3.5-flash-lite";
+  return generateGoogleResponseWithModel(systemPrompt, userMessage, context, tools, modelName, conversationHistory);
+}
