@@ -6,26 +6,32 @@ A voice-enabled receptionist for a healthcare clinic. Patients talk to it in the
 
 ## Features
 
-- Voice conversation using the browser's speech recognition and speech synthesis
+- Voice conversation using the browser's speech recognition and speech synthesis, plus a text box for typing questions
+- Spoken replies with a speaker on/off toggle, a replay button on each reply and a stop button
 - Answers grounded in a clinic knowledge base (retrieval-augmented generation)
-- Appointment booking by natural language, with slot checks and nearby alternatives when a slot is taken
+- Appointment booking by natural language against a rolling 14-day window of slots, built from the clinic's opening hours (Sunday closed) in the clinic's timezone
+- Slot checks that reject past dates, times outside the schedule and double bookings, with nearby alternatives offered in chat
 - Guard that refuses a booking whose date or time the patient did not say
+- Plain-language messages when the microphone is blocked or unavailable
 - Handoff to a human receptionist when needed
-- Barge-in: interrupt the assistant at any time
+- Per-IP rate limiting on the chat and booking endpoints (in memory, per server instance)
+- Logs keep only metadata, never messages, patient names or visit reasons
 
 ## Tech stack
 
 - Next.js 16, React 19, TypeScript, Tailwind CSS
-- Google Gemini (chat and embeddings) with LangChain
+- Google Gemini through the `@google/generative-ai` SDK for chat (OpenAI is used instead when an OpenAI key is set)
+- LangChain for embeddings and an in-memory vector store over the knowledge base
 - Web Speech API for voice input and output
-- Vitest and Playwright for tests
+- Vitest and Playwright for tests, GitHub Actions for CI
 
 ## Structure
 
-- `app/` pages and API routes (`chat`, `appointment`, `health`)
-- `lib/` booking slots, booking store, grounding check, retrieval and LLM code
+- `app/` pages and API routes (`chat`, `appointment`, `health`, `warmup`)
+- `lib/` slot generation, clinic schedule, booking store, grounding check, rate limiting, speech helper, retrieval and LLM code
 - `knowledge-base/` clinic content the assistant answers from
 - `__tests__/`, `e2e/` unit and end-to-end tests
+- `.github/workflows/` CI
 
 ## Author
 
