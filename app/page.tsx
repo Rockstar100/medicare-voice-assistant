@@ -8,6 +8,8 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   sources?: string[];
+  /** Set on the assistant message that confirmed a booking; shown inline under it. */
+  appointment?: AppointmentData;
   timestamp: Date;
 }
 
@@ -67,7 +69,6 @@ export default function Home() {
   const [currentTranscript, setCurrentTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [appointmentData, setAppointmentData] = useState<AppointmentData | null>(null);
   const [isTransferring, setIsTransferring] = useState(false);
   const [apiKeyStatus, setApiKeyStatus] = useState<{
     hasKey: boolean;
@@ -226,10 +227,15 @@ export default function Home() {
           return;
         }
 
+        const action = data.actionTaken as ActionTaken | null | undefined;
         const assistantMessage: Message = {
           role: "assistant",
           content: data.response,
           sources: data.sources,
+          appointment:
+            action?.type === "appointment"
+              ? (action.data as unknown as AppointmentData)
+              : undefined,
           timestamp: new Date(),
         };
         setMessages((prev) => [...prev, assistantMessage]);
@@ -238,14 +244,8 @@ export default function Home() {
           speakText(data.response);
         }
 
-        // Handle action taken
-        if (data.actionTaken) {
-          const action = data.actionTaken as ActionTaken;
-          if (action.type === "appointment") {
-            setAppointmentData(action.data as unknown as AppointmentData);
-          } else if (action.type === "transfer") {
-            setIsTransferring(true);
-          }
+        if (action?.type === "transfer") {
+          setIsTransferring(true);
         }
       } catch (error) {
         console.error("Error processing speech:", error);
@@ -393,48 +393,6 @@ export default function Home() {
           </div>
         )}
 
-        {/* Appointment Confirmation Card */}
-        {appointmentData && (
-          <div className="bg-green-50 border border-green-200 text-green-900 px-6 py-4 rounded-lg mb-6">
-            <h3 className="font-semibold mb-3 text-lg">✅ Appointment Confirmed</h3>
-            <div className="space-y-2 text-sm">
-              <p>
-                <strong>Patient:</strong> {appointmentData.patientName}
-              </p>
-              <p>
-                <strong>Date:</strong>{" "}
-                {new Date(appointmentData.date + "T" + appointmentData.time).toLocaleDateString(
-                  "en-US",
-                  {
-                    weekday: "long",
-                    year: "numeric",
-                    month: "long",
-                    day: "numeric",
-                  }
-                )}
-              </p>
-              <p>
-                <strong>Time:</strong>{" "}
-                {new Date(appointmentData.date + "T" + appointmentData.time).toLocaleTimeString(
-                  "en-US",
-                  {
-                    hour: "numeric",
-                    minute: "2-digit",
-                    hour12: true,
-                  }
-                )}
-              </p>
-              <p>
-                <strong>Reason:</strong> {appointmentData.reason}
-              </p>
-              <p className="pt-2 border-t border-green-300">
-                <strong>Confirmation Number:</strong>{" "}
-                <span className="font-mono text-base">{appointmentData.bookingId}</span>
-              </p>
-            </div>
-          </div>
-        )}
-
         {/* API Key Status */}
         {apiKeyStatus?.hasKey && apiKeyStatus.provider && (
           <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-6">
@@ -477,11 +435,59 @@ export default function Home() {
                       {message.role === "user" ? "You" : "MediCare Assistant"}
                     </p>
                     <p className="whitespace-pre-wrap">{message.content}</p>
+                    {message.appointment && (
+                      <div
+                        className="mt-3 bg-green-50 border border-green-200 text-green-900 px-4 py-3 rounded-lg"
+                        data-testid="appointment-card"
+                      >
+                        <h3 className="font-semibold mb-2">✅ Appointment Confirmed</h3>
+                        <div className="space-y-1 text-sm">
+                          <p>
+                            <strong>Patient:</strong> {message.appointment.patientName}
+                          </p>
+                          <p>
+                            <strong>Date:</strong>{" "}
+                            {new Date(
+                              message.appointment.date + "T" + message.appointment.time
+                            ).toLocaleDateString("en-US", {
+                              weekday: "long",
+                              year: "numeric",
+                              month: "long",
+                              day: "numeric",
+                            })}
+                          </p>
+                          <p>
+                            <strong>Time:</strong>{" "}
+                            {new Date(
+                              message.appointment.date + "T" + message.appointment.time
+                            ).toLocaleTimeString("en-US", {
+                              hour: "numeric",
+                              minute: "2-digit",
+                              hour12: true,
+                            })}
+                          </p>
+                          <p>
+                            <strong>Reason:</strong> {message.appointment.reason}
+                          </p>
+                          <p className="pt-2 border-t border-green-300">
+                            <strong>Confirmation Number:</strong>{" "}
+                            <span className="font-mono text-base">
+                              {message.appointment.bookingId}
+                            </span>
+                          </p>
+                        </div>
+                      </div>
+                    )}
                     {message.role === "assistant" && (
                       <button
                         type="button"
                         onClick={() => speakText(message.content)}
                         aria-label="Replay this reply"
+                        title={
+                          voiceRepliesOn
+                            ? "Listen to this reply again"
+                            : "Listen to this reply (plays even though voice replies are off)"
+                        }
                         className="mt-2 inline-flex items-center gap-1 text-xs text-indigo-700 hover:text-indigo-900"
                       >
                         <Volume2 className="w-4 h-4" />

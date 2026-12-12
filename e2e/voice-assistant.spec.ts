@@ -273,6 +273,37 @@ test.describe("MediCare Voice Assistant E2E", () => {
 
     // Check confirmation number text in card (use specific element)
     await expect(page.locator('strong', { hasText: /Confirmation Number/i })).toBeVisible();
+
+    // The card belongs to the assistant's booking message inside the chat panel,
+    // and the page layout above the chat panel does not move.
+    const chatPanel = page.locator("div.h-96.overflow-y-auto");
+    await expect(chatPanel.getByTestId("appointment-card")).toBeVisible();
+  });
+
+  test("should not shift the chat panel when a booking is confirmed", async ({ page }) => {
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+
+    // Position within the document, so page scrolling does not affect the check.
+    const panelTop = () =>
+      page
+        .locator("div.h-96.overflow-y-auto")
+        .evaluate((el) => el.getBoundingClientRect().top + window.scrollY);
+    const before = await panelTop();
+
+    await page.evaluate(() => {
+      (window as typeof window & { _testTranscript?: string })._testTranscript =
+        "Book appointment for Sarah Johnson on Monday at 2pm for annual physical";
+    });
+    await page.getByRole("button", { name: /listening/i }).click();
+    await expect(page.getByText(/Appointment Confirmed/i)).toBeVisible({ timeout: 5000 });
+
+    expect(await panelTop()).toBeCloseTo(before, 0);
+    // Nothing is inserted above the chat panel.
+    const cardIsInsidePanel = await page
+      .getByTestId("appointment-card")
+      .evaluate((el) => Boolean(el.closest("div.h-96")));
+    expect(cardIsInsidePanel).toBe(true);
   });
 
   test("should handle human handoff request with transfer state", async ({ page }) => {
@@ -401,5 +432,12 @@ test.describe("MediCare Voice Assistant E2E", () => {
     await input.press("Enter");
     await page.waitForTimeout(1000);
     expect(await spoken()).toBe(afterOff);
+
+    // An explicit Replay click still speaks while voice replies are off,
+    // and the button says so.
+    const replay = page.getByRole("button", { name: "Replay this reply" }).first();
+    await expect(replay).toHaveAttribute("title", /even though voice replies are off/);
+    await replay.click();
+    await expect.poll(spoken).toBeGreaterThan(afterOff);
   });
 });
