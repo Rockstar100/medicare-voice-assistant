@@ -27,8 +27,8 @@ describe("BookingStore", () => {
     const store = createTestStore(testFilePath);
     const backend = store.getBackend();
     
-    // Should be either file or memory
-    expect(["file", "memory"]).toContain(backend);
+    // The temp directory is writable, so the file backend should be used
+    expect(backend).toBe("file");
   });
 
   it("should track bookings in memory", () => {
@@ -73,71 +73,50 @@ describe("BookingStore", () => {
 
   it("should persist to file when backend is file", () => {
     const store = createTestStore(testFilePath);
-    
-    if (store.getBackend() === "file") {
-      store.book({
+    expect(store.getBackend()).toBe("file");
+
+    store.book({
+      date: "2026-12-15",
+      time: "09:00",
+      patientName: "John Doe",
+      reason: "Checkup",
+      appointmentId: "APT-123",
+    });
+
+    expect(fs.existsSync(testFilePath)).toBe(true);
+
+    const data = JSON.parse(fs.readFileSync(testFilePath, "utf8"));
+    expect(data).toHaveLength(1);
+    expect(data[0].patientName).toBe("John Doe");
+  });
+
+  it("should load bookings from file on initialization", () => {
+    const bookings = [
+      {
         date: "2026-12-15",
         time: "09:00",
         patientName: "John Doe",
         reason: "Checkup",
         appointmentId: "APT-123",
-      });
-      
-      // Check file exists
-      expect(fs.existsSync(testFilePath)).toBe(true);
-      
-      // Read file
-      const data = JSON.parse(fs.readFileSync(testFilePath, "utf8"));
-      expect(data).toHaveLength(1);
-      expect(data[0].patientName).toBe("John Doe");
-    }
-  });
+        createdAt: new Date().toISOString(),
+      },
+    ];
 
-  it("should load bookings from file on initialization", () => {
-    try {
-      // Create a booking file
-      const bookings = [
-        {
-          date: "2026-12-15",
-          time: "09:00",
-          patientName: "John Doe",
-          reason: "Checkup",
-          appointmentId: "APT-123",
-          createdAt: new Date().toISOString(),
-        },
-      ];
-      
-      const testDir = path.dirname(testFilePath);
-      if (!fs.existsSync(testDir)) {
-        fs.mkdirSync(testDir, { recursive: true });
-      }
-      
-      fs.writeFileSync(testFilePath, JSON.stringify(bookings, null, 2), "utf8");
-      
-      // Create new store instance that loads the file
-      const store = createTestStore(testFilePath);
-      
-      // Only test if file backend is available
-      if (store.getBackend() === "file") {
-        expect(store.isBooked("2026-12-15", "09:00")).toBe(true);
-      } else {
-        // Skip test if filesystem not writable
-        expect(["memory"]).toContain(store.getBackend());
-      }
-    } catch (error) {
-      // Skip test if filesystem operations fail
-      expect(error).toBeDefined();
-    }
+    fs.mkdirSync(path.dirname(testFilePath), { recursive: true });
+    fs.writeFileSync(testFilePath, JSON.stringify(bookings, null, 2), "utf8");
+
+    const store = createTestStore(testFilePath);
+
+    expect(store.getBackend()).toBe("file");
+    expect(store.isBooked("2026-12-15", "09:00")).toBe(true);
+    expect(store.isBooked("2026-12-15", "09:30")).toBe(false);
   });
 
   it("should survive restart without data loss", () => {
     // First instance: book a slot
     const store1 = createTestStore(testFilePath);
     
-    if (store1.getBackend() !== "file") {
-      // Skip if not using file backend
-      return;
-    }
+    expect(store1.getBackend()).toBe("file");
 
     const booking1 = store1.book({
       date: "2026-12-20",

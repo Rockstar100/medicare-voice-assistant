@@ -1,54 +1,98 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { getAvailableProvider } from "../../lib/rag/llm";
+import {
+  getGoogleEmbeddingModel,
+  getGoogleFallbackModel,
+  getGoogleModel,
+  getOpenAIEmbeddingModel,
+  getOpenAIModel,
+} from "../../lib/rag/models";
 
-describe("Gemini Integration", () => {
-  const originalOpenAI = process.env.OPENAI_API_KEY;
-  const originalGoogle = process.env.GOOGLE_API_KEY;
+const MODEL_VARS = [
+  "OPENAI_API_KEY",
+  "GOOGLE_API_KEY",
+  "GOOGLE_MODEL",
+  "GOOGLE_FALLBACK_MODEL",
+  "GOOGLE_EMBEDDING_MODEL",
+  "OPENAI_MODEL",
+  "OPENAI_EMBEDDING_MODEL",
+] as const;
+
+describe("Provider and model selection", () => {
+  const saved: Record<string, string | undefined> = {};
 
   beforeEach(() => {
-    delete process.env.OPENAI_API_KEY;
+    for (const name of MODEL_VARS) {
+      saved[name] = process.env[name];
+      delete process.env[name];
+    }
   });
 
   afterEach(() => {
-    if (originalOpenAI) process.env.OPENAI_API_KEY = originalOpenAI;
-    if (originalGoogle) process.env.GOOGLE_API_KEY = originalGoogle;
+    for (const name of MODEL_VARS) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
   });
 
-  it("should use Gemini when only GOOGLE_API_KEY is set", () => {
+  it("uses Gemini when only GOOGLE_API_KEY is set", () => {
     process.env.GOOGLE_API_KEY = "test-google-key";
-
-    const provider = getAvailableProvider();
-    expect(provider).toBe("google");
+    expect(getAvailableProvider()).toBe("google");
   });
 
-  it("should prefer OpenAI when both keys are set", () => {
+  it("prefers OpenAI when both keys are set", () => {
     process.env.OPENAI_API_KEY = "test-openai-key";
     process.env.GOOGLE_API_KEY = "test-google-key";
-
-    const provider = getAvailableProvider();
-    expect(provider).toBe("openai");
+    expect(getAvailableProvider()).toBe("openai");
   });
 
-  it("should use gemini-3.8-flash model name as default", () => {
-    // Verify model name matches current Google AI documentation (Dec 2026)
-    const modelName = "gemini-3.8-flash";
-    expect(modelName).toBe("gemini-3.8-flash");
+  it("defaults to the documented Gemini chat, fallback and embedding models", () => {
+    expect(getGoogleModel()).toBe("gemini-3.5-flash-lite");
+    expect(getGoogleFallbackModel()).toBe("gemini-3.5-flash");
+    expect(getGoogleEmbeddingModel()).toBe("gemini-embedding-001");
   });
 
-  it("should use gemini-embedding-001 model name for embeddings", () => {
-    // Verify embedding model name matches current Google AI documentation
-    const embeddingModel = "gemini-embedding-001";
-    expect(embeddingModel).toBe("gemini-embedding-001");
+  it("defaults to the documented OpenAI chat and embedding models", () => {
+    expect(getOpenAIModel()).toBe("gpt-6-luna");
+    expect(getOpenAIEmbeddingModel()).toBe("text-embedding-3-small");
   });
 
-  it("should have getEmbeddings helper that returns Google embeddings", async () => {
+  it("lets environment variables override the defaults", () => {
+    process.env.GOOGLE_MODEL = "custom-chat";
+    process.env.GOOGLE_FALLBACK_MODEL = "custom-fallback";
+    process.env.GOOGLE_EMBEDDING_MODEL = "custom-embedding";
+    process.env.OPENAI_MODEL = "custom-openai";
+    process.env.OPENAI_EMBEDDING_MODEL = "custom-openai-embedding";
+
+    expect(getGoogleModel()).toBe("custom-chat");
+    expect(getGoogleFallbackModel()).toBe("custom-fallback");
+    expect(getGoogleEmbeddingModel()).toBe("custom-embedding");
+    expect(getOpenAIModel()).toBe("custom-openai");
+    expect(getOpenAIEmbeddingModel()).toBe("custom-openai-embedding");
+  });
+
+  it("builds Google embeddings with the configured model when only a Google key is set", async () => {
     process.env.GOOGLE_API_KEY = "test-google-key";
+    const { getEmbeddings } = await import("../../lib/rag/vector-store-helpers");
 
-    const { getEmbeddings } = await import(
-      "../../lib/rag/vector-store-helpers"
+    const embeddings = await getEmbeddings();
+    expect(embeddings.constructor.name).toBe("GoogleGenerativeAIEmbeddings");
+    expect((embeddings as unknown as { model: string }).model).toContain(
+      "gemini-embedding-001"
     );
+  });
 
-    // Should not throw
-    expect(() => getEmbeddings()).toBeDefined();
+  it("builds OpenAI embeddings when an OpenAI key is set", async () => {
+    process.env.OPENAI_API_KEY = "test-openai-key";
+    process.env.GOOGLE_API_KEY = "test-google-key";
+    const { getEmbeddings } = await import("../../lib/rag/vector-store-helpers");
+
+    const embeddings = await getEmbeddings();
+    expect(embeddings.constructor.name).toBe("OpenAIEmbeddings");
+  });
+
+  it("throws when no key is available for embeddings", async () => {
+    const { getEmbeddings } = await import("../../lib/rag/vector-store-helpers");
+    await expect(getEmbeddings()).rejects.toThrow(/No API key found/);
   });
 });

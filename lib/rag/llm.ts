@@ -1,5 +1,10 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
+import {
+  getGoogleFallbackModel,
+  getGoogleModel,
+  getOpenAIModel,
+} from "./models";
 
 export type LLMProvider = "openai" | "google";
 
@@ -89,7 +94,7 @@ export async function generateResponse(
 
       if (isQuotaError && provider === "google") {
         try {
-          const fallbackModel = process.env.GOOGLE_FALLBACK_MODEL || "gemini-3.5-flash";
+          const fallbackModel = getGoogleFallbackModel();
           console.log(`Quota exceeded, switching to ${fallbackModel}`);
           const fallbackPromise = generateGoogleResponseWithModel(
             systemPrompt,
@@ -117,7 +122,7 @@ export async function generateResponse(
         // Not retryable or last attempt - try fallback model for Google
         if (provider === "google" && attempt === maxRetries - 1) {
           try {
-            const fallbackModel = process.env.GOOGLE_FALLBACK_MODEL || "gemini-3.5-flash";
+            const fallbackModel = getGoogleFallbackModel();
             console.log(`Falling back to ${fallbackModel} after ${attempt + 1} attempts`);
             const fallbackPromise = generateGoogleResponseWithModel(
               systemPrompt,
@@ -179,7 +184,7 @@ async function generateOpenAIResponse(
   });
 
   // Use env var if set, otherwise default to gpt-6-luna (cost-effective)
-  const model = process.env.OPENAI_MODEL || "gpt-6-luna";
+  const model = getOpenAIModel();
 
   const params: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming = {
     model,
@@ -294,6 +299,6 @@ async function generateGoogleResponse(
   conversationHistory?: Message[]
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   // Default to gemini-3.5-flash-lite (better free tier: 1500 req/day vs 20 for 3.8-flash)
-  const modelName = process.env.GOOGLE_MODEL || "gemini-3.5-flash-lite";
+  const modelName = getGoogleModel();
   return generateGoogleResponseWithModel(systemPrompt, userMessage, context, tools, modelName, conversationHistory);
 }
