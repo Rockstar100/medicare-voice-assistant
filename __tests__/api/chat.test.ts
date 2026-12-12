@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { POST } from "../../app/api/chat/route";
 import { NextRequest } from "next/server";
 import { resetBookingStore } from "../../lib/booking-store";
+import { setTestClock } from "../../lib/appointment-slots";
+import { resetRateLimits } from "../../lib/rate-limit";
 import os from "os";
 import path from "path";
 
@@ -27,11 +29,14 @@ describe("Chat API", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    setTestClock(new Date("2026-12-10T20:00:00Z")); // noon in the clinic timezone
+    resetRateLimits();
     process.env.BOOKINGS_FILE = testDataPath;
     resetBookingStore();
   });
 
   afterEach(() => {
+    setTestClock(null);
     delete process.env.BOOKINGS_FILE;
     resetBookingStore();
   });

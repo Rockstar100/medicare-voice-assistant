@@ -1,17 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAllAvailableSlots, bookSlot, isSlotAvailable } from "@/lib/appointment-slots";
+import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
-export async function GET() {
+const RATE_LIMIT = { name: "appointment", limit: 10, windowMs: 60_000 };
+
+export async function GET(request: NextRequest) {
+  const limit = checkRateLimit(request, { ...RATE_LIMIT, name: "appointment-list", limit: 60 });
+  if (!limit.allowed) {
+    return tooManyRequests(limit.retryAfterSeconds);
+  }
+
   return NextResponse.json({
     availableSlots: getAllAvailableSlots(),
   });
 }
 
 export async function POST(request: NextRequest) {
+  const limit = checkRateLimit(request, RATE_LIMIT);
+  if (!limit.allowed) {
+    return tooManyRequests(limit.retryAfterSeconds);
+  }
+
   try {
     const { date, time, reason, patientName } = await request.json();
 
-    if (!date || !time) {
+    if (typeof date !== "string" || typeof time !== "string" || !date || !time) {
       return NextResponse.json(
         { error: "Date and time are required" },
         { status: 400 }
@@ -34,13 +47,8 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    console.log("Booking appointment:", {
-      appointmentId: result.appointmentId,
-      date,
-      time,
-      reason,
-      patientName,
-    });
+    // Log only the appointment id; patient names and reasons are personal data.
+    console.log("Appointment booked:", { appointmentId: result.appointmentId });
 
     return NextResponse.json({
       success: true,
@@ -50,7 +58,10 @@ export async function POST(request: NextRequest) {
       message: `Appointment booked successfully for ${date} at ${time}`,
     });
   } catch (error) {
-    console.error("Error booking appointment:", error);
+    console.error(
+      "Error booking appointment:",
+      error instanceof Error ? error.message : "unknown error"
+    );
     return NextResponse.json(
       { error: "Failed to book appointment" },
       { status: 500 }
