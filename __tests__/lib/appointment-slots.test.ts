@@ -7,15 +7,31 @@ import {
   findNearbySlots,
   findAlternativeSlots,
   setTestClock,
+  getClinicToday,
+  getAllAvailableSlots,
+  isPastDate,
 } from "../../lib/appointment-slots";
 import { resetBookingStore } from "../../lib/booking-store";
 import os from "os";
 import path from "path";
+import fs from "fs";
+
+// Noon on Thursday 2026-12-10 in the clinic timezone (America/Los_Angeles).
+// An explicit UTC instant keeps the tests independent of the machine's timezone.
+const TEST_NOW = new Date("2026-12-10T20:00:00Z");
+
+beforeEach(() => {
+  setTestClock(TEST_NOW);
+});
+
+afterEach(() => {
+  setTestClock(null);
+});
 
 describe("parseRelativeDate", () => {
   // Use injectable clock instead of vi.useFakeTimers
   beforeEach(() => {
-    setTestClock(new Date("2026-12-10T00:00:00"));
+    setTestClock(TEST_NOW);
   });
 
   afterEach(() => {
@@ -119,8 +135,10 @@ describe("isSlotAvailable", () => {
   });
 
   it("should return false for non-existent slots", () => {
-    expect(isSlotAvailable("2026-12-15", "12:00")).toBe(false);
-    expect(isSlotAvailable("2026-12-25", "09:00")).toBe(false);
+    expect(isSlotAvailable("2026-12-15", "03:00")).toBe(false); // before opening
+    expect(isSlotAvailable("2026-12-15", "18:00")).toBe(false); // at closing time
+    expect(isSlotAvailable("2026-12-15", "09:10")).toBe(false); // off the 30-minute grid
+    expect(isSlotAvailable("2026-12-25", "09:00")).toBe(false); // holiday
   });
 
   it("should return false for already booked slots", () => {
@@ -256,24 +274,24 @@ describe("duplicate booking prevention", () => {
 
   it("should track bookings across different slots", () => {
     // Book multiple slots
-    const booking1 = bookSlot("2026-12-19", "15:00");
-    const booking2 = bookSlot("2026-12-20", "09:30");
+    const booking1 = bookSlot("2026-12-19", "10:00");
+    const booking2 = bookSlot("2026-12-21", "09:30");
 
     expect(booking1.success).toBe(true);
     expect(booking2.success).toBe(true);
 
     // Both should be unavailable now
-    expect(isSlotAvailable("2026-12-19", "15:00")).toBe(false);
-    expect(isSlotAvailable("2026-12-20", "09:30")).toBe(false);
+    expect(isSlotAvailable("2026-12-19", "10:00")).toBe(false);
+    expect(isSlotAvailable("2026-12-21", "09:30")).toBe(false);
 
     // Other slots should still be available
-    expect(isSlotAvailable("2026-12-20", "11:00")).toBe(true);
+    expect(isSlotAvailable("2026-12-21", "11:00")).toBe(true);
   });
 });
 
 describe("findAlternativeSlots", () => {
   beforeEach(() => {
-    setTestClock(new Date("2026-12-10T00:00:00"));
+    setTestClock(TEST_NOW);
   });
 
   afterEach(() => {
@@ -323,7 +341,7 @@ describe("findAlternativeSlots", () => {
 
 describe("missing field handling", () => {
   beforeEach(() => {
-    setTestClock(new Date("2026-12-10T00:00:00"));
+    setTestClock(TEST_NOW);
   });
 
   afterEach(() => {
@@ -340,5 +358,91 @@ describe("missing field handling", () => {
   it("should handle edge cases in time parsing", () => {
     expect(normalizeTime("")).toBeNull();
     expect(normalizeTime("MORNING")).toBe("09:00"); // Case insensitive
+  });
+});
+
+describe("rolling schedule", () => {
+  beforeEach(() => {
+    process.env.BOOKINGS_FILE = path.join(
+      os.tmpdir(),
+      `bookings-test-schedule-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
+    );
+    resetBookingStore();
+  });
+
+  afterEach(() => {
+    delete process.env.BOOKINGS_FILE;
+    resetBookingStore();
+  });
+
+  it("uses the clinic date, not the machine date", () => {
+    expect(getClinicToday()).toBe("2026-12-10");
+    // 23:30 in Los Angeles is already the next day in UTC and India
+    setTestClock(new Date("2026-12-11T07:30:00Z"));
+    expect(getClinicToday()).toBe("2026-12-10");
+  });
+
+  it("generates slots for the next 14 days only", () => {
+    const slots = getAllAvailableSlots();
+    const dates = [...new Set(slots.map((s) => s.date))];
+    expect(dates[0]).toBe("2026-12-10");
+    expect(dates[dates.length - 1]).toBe("2026-12-23");
+    expect(isSlotAvailable("2026-12-23", "09:00")).toBe(true);
+    expect(isSlotAvailable("2026-12-24", "09:00")).toBe(false);
+  });
+
+  it("follows the clinic hours: Mon-Fri 8-6, Sat 9-2, Sun closed", () => {
+    const times = (date: string) =>
+      getAllAvailableSlots()
+        .filter((s) => s.date === date)
+        .map((s) => s.time);
+
+    const tuesday = times("2026-12-15");
+    expect(tuesday[0]).toBe("08:00");
+    expect(tuesday[tuesday.length - 1]).toBe("17:30");
+
+    const saturday = times("2026-12-12");
+    expect(saturday[0]).toBe("09:00");
+    expect(saturday[saturday.length - 1]).toBe("13:30");
+
+    expect(times("2026-12-13")).toEqual([]); // Sunday
+    expect(times("2026-12-25")).toEqual([]); // Christmas
+  });
+
+  it("does not offer times that have already passed today", () => {
+    const today = getAllAvailableSlots().filter((s) => s.date === "2026-12-10");
+    expect(today[0].time).toBe("12:30");
+    expect(isSlotAvailable("2026-12-10", "09:00")).toBe(false);
+    expect(isSlotAvailable("2026-12-10", "16:00")).toBe(true);
+  });
+
+  it("rejects past dates", () => {
+    expect(isPastDate("2026-12-09")).toBe(true);
+    expect(isPastDate("2026-12-10")).toBe(false);
+    expect(isSlotAvailable("2026-12-09", "09:00")).toBe(false);
+    expect(bookSlot("2026-12-09", "09:00").success).toBe(false);
+  });
+
+  it("keeps rolling as the clock moves", () => {
+    setTestClock(new Date("2027-03-02T20:00:00Z"));
+    expect(isSlotAvailable("2027-03-03", "09:00")).toBe(true);
+    expect(isSlotAvailable("2026-12-15", "09:00")).toBe(false);
+  });
+
+  it("offers an alternative on the same day, nearest the requested time", () => {
+    bookSlot("2026-12-15", "09:00");
+    const alternatives = findAlternativeSlots("2026-12-15", 3, 7, "09:00");
+    expect(alternatives[0]).toMatchObject({ date: "2026-12-15" });
+    expect(["08:30", "09:30"]).toContain(alternatives[0].time);
+  });
+
+  it("matches the hours published in the knowledge base", () => {
+    const kb = fs.readFileSync(
+      path.join(process.cwd(), "knowledge-base", "hours-and-appointments.txt"),
+      "utf8"
+    );
+    expect(kb).toContain("Monday - Friday: 8:00 AM - 6:00 PM");
+    expect(kb).toContain("Saturday: 9:00 AM - 2:00 PM");
+    expect(kb).toContain("Sunday: Closed");
   });
 });

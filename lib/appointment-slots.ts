@@ -1,6 +1,22 @@
 /**
- * Shared appointment slot management logic
+ * Appointment slot management.
+ *
+ * Slots are generated on demand for a rolling window starting today, from the
+ * clinic hours in ./clinic-schedule. Dates are "YYYY-MM-DD" strings in the
+ * clinic timezone, so behaviour does not depend on the server's timezone.
  */
+
+import { getBookingStore } from "./booking-store";
+import {
+  BOOKING_WINDOW_DAYS,
+  addDays,
+  buildDate,
+  getClinicNow,
+  getSlotTimesForDate,
+  isValidDateString,
+  toMinutes,
+  weekdayOf,
+} from "./clinic-schedule";
 
 export interface AppointmentSlot {
   date: string; // YYYY-MM-DD format
@@ -8,25 +24,7 @@ export interface AppointmentSlot {
   doctor: string;
 }
 
-// Simulated appointment slots (in a real app, this would be a database)
-const AVAILABLE_SLOTS: AppointmentSlot[] = [
-  { date: "2026-12-15", time: "09:00", doctor: "Dr. Sarah Johnson" },
-  { date: "2026-12-15", time: "10:30", doctor: "Dr. Michael Chen" },
-  { date: "2026-12-15", time: "14:00", doctor: "Dr. Sarah Johnson" },
-  { date: "2026-12-16", time: "09:30", doctor: "Dr. Emily Rodriguez" },
-  { date: "2026-12-16", time: "11:00", doctor: "Dr. Michael Chen" },
-  { date: "2026-12-16", time: "15:00", doctor: "Dr. Sarah Johnson" },
-  { date: "2026-12-17", time: "10:00", doctor: "Dr. Sarah Johnson" },
-  { date: "2026-12-17", time: "13:30", doctor: "Dr. Emily Rodriguez" },
-  { date: "2026-12-18", time: "09:00", doctor: "Dr. Sarah Johnson" },
-  { date: "2026-12-18", time: "14:00", doctor: "Dr. Michael Chen" },
-  { date: "2026-12-19", time: "10:00", doctor: "Dr. Emily Rodriguez" },
-  { date: "2026-12-19", time: "15:00", doctor: "Dr. Sarah Johnson" },
-  { date: "2026-12-20", time: "09:30", doctor: "Dr. Michael Chen" },
-  { date: "2026-12-20", time: "11:00", doctor: "Dr. Sarah Johnson" },
-];
-
-import { getBookingStore } from "./booking-store";
+const DOCTORS = ["Dr. Sarah Johnson", "Dr. Michael Chen", "Dr. Emily Rodriguez"];
 
 /**
  * Injectable clock for testing
@@ -38,27 +36,61 @@ export function setTestClock(date: Date | null): void {
 }
 
 function getNow(): Date {
-  return clockOverride || new Date();
+  return clockOverride ? new Date(clockOverride) : new Date();
+}
+
+/** Today's date in the clinic timezone. */
+export function getClinicToday(): string {
+  return getClinicNow(getNow()).date;
+}
+
+/** True when the date is before today in the clinic timezone. */
+export function isPastDate(date: string): boolean {
+  return date < getClinicToday();
+}
+
+function doctorFor(date: string, index: number): string {
+  const dayOfMonth = Number(date.slice(8, 10));
+  return DOCTORS[(dayOfMonth + index) % DOCTORS.length];
+}
+
+/** Every bookable slot on one date, ignoring existing bookings. */
+function slotsForDate(date: string): AppointmentSlot[] {
+  const clinicNow = getClinicNow(getNow());
+  if (date < clinicNow.date || date > addDays(clinicNow.date, BOOKING_WINDOW_DAYS - 1)) {
+    return [];
+  }
+  return getSlotTimesForDate(date)
+    .map((time, index) => ({ date, time, doctor: doctorFor(date, index) }))
+    .filter((slot) => date > clinicNow.date || toMinutes(slot.time) > clinicNow.minutes);
+}
+
+/** All slots in the rolling window, ignoring existing bookings. */
+function scheduleSlots(): AppointmentSlot[] {
+  const today = getClinicToday();
+  const slots: AppointmentSlot[] = [];
+  for (let i = 0; i < BOOKING_WINDOW_DAYS; i++) {
+    slots.push(...slotsForDate(addDays(today, i)));
+  }
+  return slots;
 }
 
 /**
  * Parse relative date strings to concrete dates
  */
 export function parseRelativeDate(dateStr: string): string | null {
-  const now = getNow();
-  now.setHours(0, 0, 0, 0); // Normalize to start of day
+  const today = getClinicToday();
   const lowerDate = dateStr.toLowerCase().trim();
+  const currentYear = Number(today.slice(0, 4));
 
   // Handle "today"
   if (lowerDate === "today") {
-    return now.toISOString().split("T")[0];
+    return today;
   }
 
   // Handle "tomorrow"
   if (lowerDate === "tomorrow") {
-    const tomorrow = new Date(now);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    return tomorrow.toISOString().split("T")[0];
+    return addDays(today, 1);
   }
 
   const dayNames = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
@@ -67,51 +99,41 @@ export function parseRelativeDate(dateStr: string): string | null {
   if (lowerDate.includes("next")) {
     const dayIndex = dayNames.findIndex((d) => lowerDate.includes(d));
     if (dayIndex !== -1) {
-      const currentDay = now.getDay();
-      // Calculate days to next occurrence, then add another 7 days
-      let daysToNextOccurrence = dayIndex - currentDay;
+      let daysToNextOccurrence = dayIndex - weekdayOf(today);
       if (daysToNextOccurrence <= 0) {
         daysToNextOccurrence += 7;
       }
-      const daysToAdd = daysToNextOccurrence + 7; // Next week's occurrence
-      const targetDate = new Date(now);
-      targetDate.setDate(targetDate.getDate() + daysToAdd);
-      return targetDate.toISOString().split("T")[0];
+      return addDays(today, daysToNextOccurrence + 7); // Next week's occurrence
     }
   }
 
   // Handle day names (Monday, Tuesday, etc.)
   const dayIndex = dayNames.findIndex((d) => lowerDate.includes(d));
   if (dayIndex !== -1) {
-    const currentDay = now.getDay();
-    const daysToAdd = dayIndex - currentDay + (dayIndex - currentDay <= 0 ? 7 : 0);
-    const targetDate = new Date(now);
-    targetDate.setDate(targetDate.getDate() + daysToAdd);
-    return targetDate.toISOString().split("T")[0];
+    const diff = dayIndex - weekdayOf(today);
+    return addDays(today, diff + (diff <= 0 ? 7 : 0));
   }
 
   // If it already looks like YYYY-MM-DD, return it
   if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
-    return dateStr;
+    return isValidDateString(dateStr) ? dateStr : null;
   }
 
   // Handle "12/15" or "12/15/2026"
   const slashMatch = lowerDate.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/);
   if (slashMatch) {
-    const monthIndex = parseInt(slashMatch[1], 10) - 1;
+    const month = parseInt(slashMatch[1], 10);
     const day = parseInt(slashMatch[2], 10);
-    let year = slashMatch[3] ? parseInt(slashMatch[3], 10) : now.getFullYear();
+    let year = slashMatch[3] ? parseInt(slashMatch[3], 10) : currentYear;
     if (year < 100) year += 2000;
-    if (monthIndex >= 0 && monthIndex <= 11 && day >= 1 && day <= 31) {
-      let targetDate = new Date(year, monthIndex, day);
-      if (!slashMatch[3] && targetDate < now) {
-        targetDate = new Date(year + 1, monthIndex, day);
-      }
-      return targetDate.toISOString().split("T")[0];
+    let target = buildDate(year, month, day);
+    if (target && !slashMatch[3] && target < today) {
+      target = buildDate(year + 1, month, day);
     }
+    return target;
   }
 
-  // Handle "December 15", "Dec 15", "12/15" etc. without year
+  // Handle "December 15", "Dec 15" etc. without year
   const monthDayMatch = dateStr.match(/(\w+)\s+(\d{1,2})/);
   if (monthDayMatch) {
     const monthStr = monthDayMatch[1].toLowerCase();
@@ -121,18 +143,15 @@ export function parseRelativeDate(dateStr: string): string | null {
       "january", "february", "march", "april", "may", "june",
       "july", "august", "september", "october", "november", "december"
     ];
-    const monthIndex = months.findIndex((m) => m.startsWith(monthStr));
+    const monthIndex = monthStr.length >= 3 ? months.findIndex((m) => m.startsWith(monthStr)) : -1;
 
-    if (monthIndex !== -1 && day >= 1 && day <= 31) {
-      // Try current year first
-      let targetDate = new Date(now.getFullYear(), monthIndex, day);
-      
+    if (monthIndex !== -1) {
+      let target = buildDate(currentYear, monthIndex + 1, day);
       // If the date is in the past, use next year
-      if (targetDate < now) {
-        targetDate = new Date(now.getFullYear() + 1, monthIndex, day);
+      if (target && target < today) {
+        target = buildDate(currentYear + 1, monthIndex + 1, day);
       }
-      
-      return targetDate.toISOString().split("T")[0];
+      return target;
     }
   }
 
@@ -178,45 +197,56 @@ export function normalizeTime(timeStr: string): string | null {
 }
 
 /**
- * Check if a slot is available
+ * Check if a slot is available: it must be on the clinic schedule inside the
+ * booking window (not in the past) and not already booked.
  */
 export function isSlotAvailable(date: string, time: string): boolean {
-  const store = getBookingStore();
-  if (store.isBooked(date, time)) {
+  if (!isValidDateString(date) || !/^\d{2}:\d{2}$/.test(time)) {
     return false;
   }
-
-  return AVAILABLE_SLOTS.some((slot) => slot.date === date && slot.time === time);
+  if (!slotsForDate(date).some((slot) => slot.time === time)) {
+    return false;
+  }
+  return !getBookingStore().isBooked(date, time);
 }
 
 /**
- * Find available slots near a requested time
+ * Find available slots on a given date
  */
 export function findNearbySlots(date: string, maxResults = 3): AppointmentSlot[] {
   const store = getBookingStore();
-  return AVAILABLE_SLOTS.filter((slot) => {
-    return slot.date === date && !store.isBooked(slot.date, slot.time);
-  }).slice(0, maxResults);
+  return slotsForDate(date)
+    .filter((slot) => !store.isBooked(slot.date, slot.time))
+    .slice(0, maxResults);
 }
 
 /**
- * Find alternative slots within N days of requested date
+ * Find alternative slots within N days of the requested date. When a time is
+ * given, slots on the same day are ordered by how close they are to it.
  */
 export function findAlternativeSlots(
   requestedDate: string,
   maxResults = 3,
-  daysAhead = 14
+  daysAhead = 14,
+  requestedTime?: string
 ): AppointmentSlot[] {
-  const requested = new Date(requestedDate);
-  const maxDate = new Date(requested);
-  maxDate.setDate(maxDate.getDate() + daysAhead);
-  const maxDateStr = maxDate.toISOString().split("T")[0];
-
+  if (!isValidDateString(requestedDate)) return [];
+  const maxDate = addDays(requestedDate, daysAhead);
+  const target = requestedTime ? toMinutes(requestedTime) : null;
   const store = getBookingStore();
-  return AVAILABLE_SLOTS.filter((slot) => {
-    return slot.date >= requestedDate && slot.date <= maxDateStr && !store.isBooked(slot.date, slot.time);
-  })
-    .sort((a, b) => a.date.localeCompare(b.date))
+
+  return scheduleSlots()
+    .filter(
+      (slot) =>
+        slot.date >= requestedDate &&
+        slot.date <= maxDate &&
+        !store.isBooked(slot.date, slot.time)
+    )
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date.localeCompare(b.date);
+      if (target === null) return a.time.localeCompare(b.time);
+      return Math.abs(toMinutes(a.time) - target) - Math.abs(toMinutes(b.time) - target);
+    })
     .slice(0, maxResults);
 }
 
@@ -233,8 +263,8 @@ export function bookSlot(
     return { success: false };
   }
 
-  const appointmentId = `APT-${Date.now()}-${Math.random().toString(36).substr(2, 6).toUpperCase()}`;
-  
+  const appointmentId = `APT-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+
   const store = getBookingStore();
   const booked = store.book({
     date,
@@ -252,11 +282,9 @@ export function bookSlot(
 }
 
 /**
- * Get all available slots
+ * Get all available slots in the booking window
  */
 export function getAllAvailableSlots(): AppointmentSlot[] {
   const store = getBookingStore();
-  return AVAILABLE_SLOTS.filter((slot) => {
-    return !store.isBooked(slot.date, slot.time);
-  });
+  return scheduleSlots().filter((slot) => !store.isBooked(slot.date, slot.time));
 }
