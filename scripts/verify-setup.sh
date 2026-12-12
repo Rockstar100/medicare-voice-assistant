@@ -32,11 +32,11 @@ if [ -f ".env" ]; then
     echo "  API Key: Configured ✓"
   else
     echo "  ⚠ No API key found in .env"
-    echo "  Add: OPENAI_API_KEY=sk-... OR GOOGLE_API_KEY=AIza-..."
+    echo "  Add: GOOGLE_API_KEY=AIza... (or OPENAI_API_KEY=sk-...)"
   fi
 else
   echo "  ⚠ No .env file found"
-  echo "  Create one with: echo 'OPENAI_API_KEY=sk-...' > .env"
+  echo "  Create one with: echo 'GOOGLE_API_KEY=AIza...' > .env"
 fi
 echo ""
 
