@@ -1,0 +1,33 @@
+MediCare Clinic - Hours and Appointments
+
+CLINIC HOURS:
+Monday - Friday: 8:00 AM - 6:00 PM
+Saturday: 9:00 AM - 2:00 PM
+Sunday: Closed
+
+Holidays: Closed on major holidays (New Year's Day, Memorial Day, Independence Day, Labor Day, Thanksgiving, Christmas)
+
+APPOINTMENT SCHEDULING:
+We offer both in-person and telemedicine appointments.
+
+Appointment Types:
+- New Patient Visit (60 minutes) - Comprehensive initial consultation
+- Follow-up Visit (30 minutes) - Routine follow-up care
+- Annual Physical (45 minutes) - Preventive care examination
+- Sick Visit (20 minutes) - Urgent care for illness or minor injuries
+- Telemedicine Visit (20-30 minutes) - Virtual consultation via video call
+
+How to Schedule:
+1. Call our scheduling line: (415) 555-0123
+2. Use our online patient portal at www.medicareclinic.com/portal
+3. Use our voice assistant (available 24/7)
+
+Same-Day Appointments:
+We reserve appointment slots each day for urgent care needs. Call before 11 AM for same-day availability.
+
+Cancellation Policy:
+Please provide at least 24 hours notice if you need to cancel or reschedule. This allows us to offer the slot to another patient. Repeated no-shows may result in a cancellation fee.
+
+After-Hours Care:
+For medical emergencies, call 911.
+For urgent but non-emergency issues after hours, call our answering service at (415) 555-0123 and you will be connected to our on-call provider.

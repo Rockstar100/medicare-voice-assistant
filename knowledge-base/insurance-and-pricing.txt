@@ -1,0 +1,37 @@
+MediCare Clinic - Insurance and Pricing
+
+ACCEPTED INSURANCE:
+We accept most major insurance plans including:
+- Blue Cross Blue Shield
+- Aetna
+- Cigna
+- UnitedHealthcare
+- Medicare
+- Medicaid (Medi-Cal in California)
+- Kaiser Permanente (referrals only)
+
+Please contact our billing department at (415) 555-0124 to verify your specific plan coverage.
+
+SELF-PAY PRICING (without insurance):
+New Patient Visit: $250
+Follow-up Visit: $150
+Annual Physical: $200
+Sick Visit: $120
+Telemedicine Visit: $100
+
+Lab Work: Pricing varies by test type, typically $50-$300
+Vaccinations: $25-$150 per vaccine
+
+PAYMENT OPTIONS:
+- Cash, check, or credit card accepted
+- Payment plans available for bills over $500
+- We offer a 10% discount for uninsured patients who pay in full at time of service
+
+BILLING QUESTIONS:
+Contact our billing department:
+Phone: (415) 555-0124
+Email: billing@medicareclinic.com
+Hours: Monday-Friday, 9 AM - 5 PM
+
+FINANCIAL ASSISTANCE:
+We offer a sliding scale fee program for uninsured or underinsured patients based on income. Ask our front desk staff for a financial assistance application.

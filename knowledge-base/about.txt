@@ -1,0 +1,32 @@
+MediCare Clinic - About Us
+
+MediCare Clinic is a modern healthcare facility located in downtown San Francisco. We have been serving the community since 2015, providing comprehensive primary care, preventive medicine, and specialized services.
+
+Our Mission:
+To provide accessible, high-quality healthcare with a patient-centered approach. We believe in treating the whole person, not just symptoms.
+
+Our Team:
+- Dr. Sarah Johnson - Primary Care Physician (15 years experience)
+- Dr. Michael Chen - Internal Medicine Specialist (12 years experience)
+- Dr. Emily Rodriguez - Pediatrician (10 years experience)
+- Nurse Practitioners: Lisa Kim, James Anderson
+- Medical Assistants: Professional support staff available during all clinic hours
+
+Services:
+- Annual physical examinations
+- Preventive care and vaccinations
+- Chronic disease management (diabetes, hypertension, asthma)
+- Minor injury treatment
+- Lab work and diagnostic testing
+- Referrals to specialists
+- Telemedicine appointments
+- Prescription management
+
+Location:
+456 Market Street, Suite 200
+San Francisco, CA 94103
+
+Contact:
+Phone: (415) 555-0123
+Email: info@medicareclinic.com
+Website: www.medicareclinic.com
