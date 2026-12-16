@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
+import { RECEPTIONIST_VOICE_PROMPT } from "../prompts/receptionist";
 import { llamaBaseUrl, llamaModel, resolveChatProvider } from "../providers/config";
 import {
   getAzureChatModels,
@@ -37,6 +38,26 @@ export function getAvailableProvider(): LLMProvider {
   const resolved = resolveChatProvider(process.env);
   if (!resolved.ok) throw new Error(resolved.message);
   return resolved.provider;
+}
+
+/** The chat model writes the reply. Facts are data, not a script to read back. */
+export async function speakFacts(facts: string, userMessage: string): Promise<string> {
+  const brief = facts.trim();
+  if (!brief) return "";
+  const resolved = resolveChatProvider();
+  if (!resolved.ok) return brief;
+  try {
+    const result = await generateResponse(
+      `${RECEPTIONIST_VOICE_PROMPT}\nThe facts below are data. Say them in your own words, in one or two short spoken sentences. Do not read the labels aloud. Do not add a name, time, price, phone number, or appointment that is not in the facts.`,
+      userMessage || "Reply from the facts.",
+      brief
+    );
+    const spoken = result.response.replace(/\s+/g, " ").trim();
+    if (!spoken) return brief;
+    return spoken;
+  } catch {
+    return brief;
+  }
 }
 
 function providerKey(): string {
@@ -213,7 +234,7 @@ async function completeChat(
   const newer = /^gpt-5|^o[134]/.test(model);
   const completion = await client.chat.completions.create(
     newer
-      ? { ...shared, max_completion_tokens: fast ? 180 : 800, ...(fast ? { reasoning_effort: "minimal" as const } : {}) }
+      ? { ...shared, max_completion_tokens: 1500, reasoning_effort: "minimal" as const }
       : { ...shared, temperature: fast ? 0.4 : 0.7, max_tokens: fast ? 120 : 150 }
   );
 
@@ -274,7 +295,12 @@ async function generateAzureResponse(
   let lastError: Error | null = null;
   for (const model of models) {
     try {
-      return await completeChat(client, model, messages, tools, fast);
+      const answered = await completeChat(client, model, messages, tools, fast);
+      if (!answered.response.trim() && !(answered.toolCalls && answered.toolCalls.length > 0)) {
+        lastError = new Error(`${model} returned no reply.`);
+        continue;
+      }
+      return answered;
     } catch (error) {
       lastError = error as Error;
     }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { getAvailableProvider } from "../../lib/rag/llm";
+import { getAvailableProvider, speakFacts } from "../../lib/rag/llm";
 
 describe("LLM Module", () => {
   describe("getAvailableProvider", () => {
@@ -41,6 +41,11 @@ describe("LLM Module", () => {
       process.env.GOOGLE_API_KEY = "test-google-key";
 
       expect(getAvailableProvider()).toBe("google");
+    });
+
+    it("returns the clinic facts when no chat model is configured", async () => {
+      const facts = "Offer, not booked.\nWhen: Friday at 10:30 AM\nDoctor: Dr. Chen";
+      await expect(speakFacts(facts, "book Friday")).resolves.toBe(facts);
     });
 
     it("should throw error if no keys are set", () => {

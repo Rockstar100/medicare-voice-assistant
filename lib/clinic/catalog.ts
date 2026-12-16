@@ -59,9 +59,6 @@ export const CLINIC = {
   emergency: "911",
 };
 
-export const EMERGENCY_REPLY =
-  "If this is an emergency, call 911 now. If it's urgent but not an emergency, call the clinic after-hours line at 415-555-0123. I can't diagnose this, and I won't book it as a regular visit.";
-
 export function visitLabel(id: string | null | undefined): string | null {
   if (!id || !(id in VISITS)) return null;
   return VISITS[id as VisitType].label;

@@ -4,7 +4,7 @@ A configured key is `configured_unverified`. Health does not call it connected. 
 
 | Capability | How it is selected | Notes |
 | --- | --- | --- |
-| Chat | `CHAT_PROVIDER=azure`, `openai`, `google`, or `llama` | One valid credential may be used. Azure needs `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_MODELS`. Llama needs `LLAMA_API_KEY` and `LLAMA_BASE_URL`. More than one credential without `CHAT_PROVIDER` stays not configured. |
+| Chat | `CHAT_PROVIDER=azure`, `openai`, `google`, or `llama` | One valid credential may be used. Azure needs `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_MODELS`. Llama needs `LLAMA_API_KEY` and `LLAMA_BASE_URL`. More than one credential without `CHAT_PROVIDER` stays not configured. Receptionist replies are written by that model from clinic facts. There is no scripted reply. |
 | Embeddings | `EMBEDDING_PROVIDER` | Indexes are keyed by model and dimension. A different model is not mixed in. |
 | Voice | `VOICE_PROVIDER=live` or `browser` | Unset stays on the labeled browser fallback even if an OpenAI key exists. |
 | GPT-Live | Server `OPENAI_API_KEY` at `POST /v1/live/sessions` | The browser receives only the SDP answer. Realtime events are not sent. |

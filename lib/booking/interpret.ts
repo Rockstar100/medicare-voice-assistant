@@ -47,7 +47,8 @@ export type TurnAction =
   | { type: "reschedule" }
   | { type: "waitlist" }
   | { type: "affirm" }
-  | { type: "greeting"; speech: string }
+  | { type: "greeting"; kind: "hello" | "thanks" | "bye" }
+  | { type: "conversation" }
   | { type: "scheduling" };
 
 export interface Interpretation {
@@ -264,35 +265,39 @@ export function extractClock(text: string): { time: string | null; ambiguous: st
 
 function isClinicQuestion(text: string): boolean {
   const lower = text.toLowerCase();
-  const asks = /\b(what|when|where|who|how|do you|are you|can you|price|cost|insurance|hours|policy|located|address|accept)\b/.test(lower);
+  const clinic = /\b(price|cost|insurance|hours|open|closed|policy|located|address|accept|phone|parking|doctor|physician|fee)\b/.test(lower);
   const acts = /\b(book|schedule me|appointment for|reschedule|cancel my|i want to come|i need to come)\b/.test(lower);
-  return asks && !acts;
+  return clinic && !acts;
+}
+
+function isAboutMira(text: string): boolean {
+  return /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\b|\b(?:ai|bot|robot|human|real person|mira)\b|\byour name\b/i.test(text);
+}
+
+function mentionsBooking(text: string): boolean {
+  return /\b(book|appointment|schedule|visit|come in|see (?:a |the )?doctor)\b/i.test(text);
 }
 
 function isEmergency(text: string): boolean {
   return /\b(chest pain|can'?t breathe|cannot breathe|suicid|stroke|unconscious|severe bleeding|heart attack|not breathing)\b/i.test(text);
 }
 
-function greetingSpeech(text: string): string | null {
+function greetingKind(text: string): "hello" | "thanks" | "bye" | null {
   const trimmed = text.trim().toLowerCase().replace(/[!.,?]+$/g, "").replace(/\s+/g, " ");
-  if (/^(?:thanks|thank you|thankyou|ok thanks)$/.test(trimmed)) {
-    return "You're welcome. Anything else I can help with?";
-  }
-  if (/^(?:bye|goodbye|good night|see you)$/.test(trimmed)) {
-    return "Take care. The clinic number is 415-555-0123 if you need us.";
-  }
+  if (/^(?:thanks|thank you|thankyou|ok thanks)$/.test(trimmed)) return "thanks";
+  if (/^(?:bye|goodbye|good night|see you)$/.test(trimmed)) return "bye";
   if (/^(?:hi|hello|hey|hiya|howdy|good morning|good afternoon|good evening|namaste|namaskar|salaam|salam|how are you|how's it going|hows it going)(?: there)?$/.test(trimmed)) {
-    return "Hi. I can answer a clinic question or book a visit. What do you need?";
+    return "hello";
   }
   return null;
 }
 
 export function nextMissingQuestion(draft: Draft): string | null {
-  if (draft.ambiguousTime) return "Did you mean morning or afternoon?";
-  if (!draft.date) return "Of course. What day works for you?";
-  if (!draft.time && !draft.timePreference) return "What time should I look for?";
-  if (!draft.visitType) return "Is it a follow-up, a sick visit, or a physical?";
-  if (!draft.patientName) return "What name should I put it under?";
+  if (draft.ambiguousTime) return "Morning or afternoon is still needed.";
+  if (!draft.date) return "A day is still needed.";
+  if (!draft.time && !draft.timePreference) return "A time is still needed.";
+  if (!draft.visitType) return "The visit type is still needed: follow-up, sick visit, or physical.";
+  if (!draft.patientName) return "The patient's name is still needed.";
   return null;
 }
 
@@ -306,7 +311,7 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   if (isEmergency(text)) {
     return { draft: next, action: { type: "emergency" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
-  const greeting = greetingSpeech(text);
+  const greeting = greetingKind(text);
   const bookingStarted = Boolean(
     draft.date ||
       draft.time ||
@@ -321,7 +326,7 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   if (greeting && !bookingStarted) {
     return {
       draft: next,
-      action: { type: "greeting", speech: greeting },
+      action: { type: "greeting", kind: greeting },
       invalidateProposal: false,
       changedDate: false,
       changedTime: false,
@@ -329,6 +334,12 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   }
   if (isClinicQuestion(text)) {
     return { draft: next, action: { type: "knowledge" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  if (isAboutMira(text)) {
+    return { draft: next, action: { type: "conversation" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  if (/\b(?:what|how) about\b/i.test(text) && !mentionsBooking(text)) {
+    return { draft: next, action: { type: "conversation" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
   const date = extractDate(text, now);
   const clock = extractClock(text);
@@ -397,6 +408,11 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   }
   if (isAffirmative(text) && !schedulingChange) {
     return { draft: next, action: { type: "affirm" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+
+  const slotSignal = Boolean(date || clock.time || clock.preference || clock.ambiguous || name || phone || doctorId || visitType);
+  if (!slotSignal && !mentionsBooking(text)) {
+    return { draft: next, action: { type: "conversation" }, invalidateProposal: false, changedDate, changedTime };
   }
 
   return {
