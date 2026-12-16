@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { givesMedicalAdvice, stripInventedNow } from "@/lib/booking/speech-guard";
 import { emptyDraft, interpret } from "@/lib/booking/interpret";
 import { handlePatientMessage } from "@/lib/booking/service";
 import { CLINIC } from "@/lib/clinic/catalog";
@@ -14,6 +15,8 @@ import { logError } from "@/lib/security/redact";
 
 const EMERGENCY_FACTS = `Possible emergency.\nTell them to call 911 now.\nAfter-hours phone: ${CLINIC.afterHours}.\nDo not diagnose.\nDo not book a visit.`;
 const NOT_STORED = "Scheduling storage is not connected. Do not confirm an appointment.";
+const ADVICE_FACTS = `You are not a doctor or a nurse.\nDo not give medical advice, a diagnosis, or a treatment.\nDo not ask them to describe how they feel.\nYou can book a visit.\nClinic phone: ${CLINIC.phone}.`;
+const ADVICE_REFUSAL = `I can't give medical advice. I can book a visit, or you can call the front desk at ${CLINIC.phone}.`;
 
 export async function POST(request: NextRequest) {
   const auth = requirePermission(request, "chat");
@@ -51,8 +54,19 @@ export async function POST(request: NextRequest) {
         ? `They said goodbye. Clinic phone: ${CLINIC.phone}.`
         : decision.action.kind === "thanks"
           ? "They said thank you."
-          : "They greeted you. You can answer a clinic question or book a visit.";
-      return NextResponse.json({ response: await speakFacts(greeting, body.message), sources: [], card: null, persistence: "not_configured" });
+          : "They greeted you. You can answer a clinic question or book a visit. Do not mention the current day or clock time.";
+      const spoken = await speakFacts(greeting, body.message);
+      const response = decision.action.kind === "hello" ? stripInventedNow(spoken) : spoken;
+      return NextResponse.json({ response, sources: [], card: null, persistence: "not_configured" });
+    }
+    if (decision.action.type === "advice") {
+      const spoken = await speakFacts(ADVICE_FACTS, body.message);
+      const response = givesMedicalAdvice(spoken) ? ADVICE_REFUSAL : spoken;
+      return NextResponse.json({ response, sources: [], card: null, persistence: "not_configured" });
+    }
+    if (decision.action.type === "capability") {
+      const spoken = await speakFacts(`${MIRA_FACTS}\nYou can answer a clinic question and book, change, or cancel a visit.\nDo not invent a service, a price, an hour, or the current time.`, body.message);
+      return NextResponse.json({ response: stripInventedNow(spoken), sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type === "conversation") {
       const found = searchKnowledge(body.message);
@@ -93,7 +107,7 @@ export async function POST(request: NextRequest) {
       complete: provider.ok
         ? async (instructions, user) => {
             const spoken = await generateResponse(
-              `${RECEPTIONIST_VOICE_PROMPT}\nSay the desk decision in your own words. One or two short sentences. Do not copy it. Do not add a time, price, name, or booking that is not in the decision.`,
+              `${RECEPTIONIST_VOICE_PROMPT}\nSay the desk decision in your own words. One or two short sentences. Do not copy it. Do not add a time, price, name, or booking that is not in the decision. Do not say what time it is now.`,
               user,
               instructions,
               undefined,

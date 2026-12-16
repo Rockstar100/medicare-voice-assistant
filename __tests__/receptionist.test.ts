@@ -137,9 +137,43 @@ describe("receptionist booking and voice", () => {
   it("answers a greeting without starting a booking", async () => {
     const turn = await say("hi");
     expect(turn.response).toMatch(/clinic question or book a visit/);
+    expect(turn.response).toMatch(/current day or clock time/);
     expect(turn.draft.date).toBeNull();
     expect(turn.card).toBeNull();
     expect(await bookedCount()).toBe(0);
+  });
+
+  it("drops a made-up clock time from a greeting", async () => {
+    const turn = await handlePatientMessage(db, {
+      message: "hi",
+      now: NOW,
+      complete: async () => "Hi! It's Friday at 2:10 — how can I help you today?",
+    });
+    expect(turn.response).not.toMatch(/2:10|Friday/);
+    expect(turn.response).toMatch(/how can I help you today/i);
+  });
+
+  it("refuses medical advice instead of asking for symptoms", async () => {
+    const facts = await say("give advise abot my problems");
+    expect(facts.response).toMatch(/medical advice/i);
+    expect(facts.response).toMatch(/do not ask them to describe how they feel/i);
+    expect(facts.draft.date).toBeNull();
+    expect(facts.card).toBeNull();
+
+    const spoken = await handlePatientMessage(db, {
+      message: "give advise abot my problems",
+      now: NOW,
+      complete: async () => "I can help — can you tell me your medical symptoms?",
+    });
+    expect(spoken.response).toBe("I can't give medical advice. I can book a visit, or you can call the front desk at (415) 555-0123.");
+    expect(spoken.draft.date).toBeNull();
+  });
+
+  it("says what Mira can do without inventing a clock time", async () => {
+    const turn = await say("what can yo do");
+    expect(turn.response).toMatch(/book, change, or cancel a visit/);
+    expect(turn.draft.date).toBeNull();
+    expect(turn.card).toBeNull();
   });
 
   it("speaks the reply writer instead of the canned line", async () => {

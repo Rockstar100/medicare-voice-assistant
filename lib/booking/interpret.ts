@@ -49,6 +49,8 @@ export type TurnAction =
   | { type: "affirm" }
   | { type: "greeting"; kind: "hello" | "thanks" | "bye" }
   | { type: "conversation" }
+  | { type: "advice" }
+  | { type: "capability" }
   | { type: "scheduling" };
 
 export interface Interpretation {
@@ -274,6 +276,14 @@ function isAboutMira(text: string): boolean {
   return /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\b|\b(?:ai|bot|robot|human|real person|mira)\b|\byour name\b/i.test(text);
 }
 
+export function asksForMedicalAdvice(text: string): boolean {
+  return /\b(advice|advise|advi[cs]e|diagnos\w*|symptoms?|medications?|medicines?|treatments?|prescri\w*|what should i take|my problems?)\b/i.test(text);
+}
+
+export function asksWhatMiraCanDo(text: string): boolean {
+  return /\bwhat can (?:you|u|yo) do\b|\bwhat do (?:you|u|yo) do\b|\bhow can (?:you|u|yo) help\b/i.test(text);
+}
+
 function mentionsBooking(text: string): boolean {
   return /\b(book|appointment|schedule|visit|come in|see (?:a |the )?doctor)\b/i.test(text);
 }
@@ -337,6 +347,12 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   }
   if (isAboutMira(text)) {
     return { draft: next, action: { type: "conversation" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  if (asksForMedicalAdvice(text) && !mentionsBooking(text)) {
+    return { draft: next, action: { type: "advice" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  if (asksWhatMiraCanDo(text) && !mentionsBooking(text)) {
+    return { draft: next, action: { type: "capability" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
   if (/\b(?:what|how) about\b/i.test(text) && !mentionsBooking(text)) {
     return { draft: next, action: { type: "conversation" }, invalidateProposal: false, changedDate: false, changedTime: false };
