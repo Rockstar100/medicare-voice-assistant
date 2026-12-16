@@ -22,6 +22,7 @@ const STOP = new Set([
   "the", "and", "for", "you", "your", "are", "our", "can", "how", "what", "when", "where",
   "who", "does", "do", "is", "was", "a", "an", "to", "of", "in", "on", "with", "about",
   "that", "this", "please", "me", "my", "i", "we", "it", "or", "if", "at", "be",
+  "clinic", "which", "should", "from", "have", "does",
 ]);
 
 let cache: KnowledgeChunk[] | null = null;
@@ -66,6 +67,8 @@ const SYNONYMS: Record<string, string[]> = {
   price: ["cost", "pricing", "fee", "charge"],
   much: ["price", "pricing", "fee", "charge"],
   hours: ["monday", "saturday", "sunday"],
+  accept: ["accepted", "insurance"],
+  take: ["accepted", "insurance"],
 };
 
 export function scoreChunk(query: string, content: string, sourceId = ""): number {
@@ -145,7 +148,6 @@ export function searchKnowledge(
   const threshold = options.threshold ?? 0.45;
   const ranked = chunks
     .map((chunk) => ({ chunk, score: scoreChunk(query, chunk.content, chunk.sourceId) }))
-    .filter((item) => item.score >= threshold)
     .sort((a, b) => b.score - a.score);
 
   const vector = options.queryVector;
@@ -162,27 +164,101 @@ export function searchKnowledge(
     });
   }
 
-  const sources = ranked.slice(0, 2).map((item) => ({
+  const picked = selectSources(query, ranked, threshold);
+  const sources = picked.map((item) => ({
     sourceId: item.chunk.sourceId,
     version: item.chunk.version,
-    excerpt: firstSentences(item.chunk.content, 2),
+    excerpt: item.chunk.content.trim(),
     score: item.score,
   }));
   return { enough: sources.length > 0, sources };
 }
 
-function firstSentences(text: string, count: number): string {
-  const sentences = text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]+/g) ?? [text];
-  return sentences.slice(0, count).join(" ").trim();
+const BROAD = new Set(["visit", "appointment", "patient", "first", "need", "make", "your", "have"]);
+
+function headingLabel(content: string): string {
+  const line = (content.split("\n")[0] ?? "").trim();
+  const cut = line.search(/[:.(]/);
+  return (cut > 0 ? line.slice(0, cut) : line).toLowerCase();
+}
+
+function wordHits(words: string[], alt: string): boolean {
+  return words.some((word) => word === alt || (alt.length >= 5 && word.startsWith(alt)));
+}
+
+function topicOf(content: string, token: string): boolean {
+  const alts = [token, ...(SYNONYMS[token] ?? [])];
+  const words = headingLabel(content).split(/[^a-z0-9]+/);
+  return alts.some((alt) => wordHits(words, alt));
+}
+
+function headingFocus(content: string, token: string): number {
+  const heading = headingLabel(content);
+  const alts = [token, ...(SYNONYMS[token] ?? [])];
+  let best = 0;
+  for (const alt of alts) {
+    const at = heading.indexOf(alt);
+    if (at >= 0) best = Math.max(best, 1 + Math.max(0, 40 - at) / 40);
+  }
+  return best;
+}
+
+function hasWord(content: string, term: string): boolean {
+  return new RegExp(`\\b${term}\\b`, "i").test(content);
+}
+
+function selectSources(
+  query: string,
+  ranked: { chunk: KnowledgeChunk; score: number }[],
+  threshold: number
+): { chunk: KnowledgeChunk; score: number }[] {
+  const picked: { chunk: KnowledgeChunk; score: number }[] = [];
+  const seen = new Set<string>();
+  const add = (item: { chunk: KnowledgeChunk; score: number } | undefined) => {
+    if (!item || seen.has(item.chunk.id) || picked.length >= 6) return;
+    const titleOnly = !item.chunk.content.includes(":") && item.chunk.content.length < 90;
+    if (titleOnly && picked.some((pickedItem) => pickedItem.chunk.sourceId === item.chunk.sourceId)) return;
+    seen.add(item.chunk.id);
+    picked.push(item);
+  };
+
+  const focused = ranked.filter(
+    (item) => item.score >= threshold && tokens(query).some((token) => !BROAD.has(token) && topicOf(item.chunk.content, token))
+  );
+  add(focused[0] ?? ranked.find((item) => item.score >= threshold));
+
+  for (const token of tokens(query)) {
+    if (BROAD.has(token)) continue;
+    if (picked.some((item) => topicOf(item.chunk.content, token))) continue;
+    const about = ranked
+      .filter((item) => item.score >= 0.2 && topicOf(item.chunk.content, token))
+      .sort((a, b) => headingFocus(b.chunk.content, token) - headingFocus(a.chunk.content, token) || b.score - a.score)[0];
+    if (about) {
+      add(about);
+      continue;
+    }
+    const alts = [token, ...(SYNONYMS[token] ?? [])];
+    const already = picked.some((item) => alts.some((alt) => hasWord(item.chunk.content, alt)));
+    if (already) continue;
+    add(ranked.find((item) => item.score >= 0.2 && alts.some((alt) => hasWord(item.chunk.content, alt))));
+  }
+
+  return picked;
 }
 
 export const NOT_ENOUGH =
   "I don't have that in the clinic's notes. I can ask the front desk to call you.";
 
 export function excerptReply(sources: SupportingSource[], question = ""): string {
-  const excerpt = sources[0]?.excerpt;
-  if (!excerpt) return NOT_ENOUGH;
-  return speakClinicFact(excerpt, question) || excerpt;
+  const spoken: string[] = [];
+  const seen = new Set<string>();
+  for (const source of sources) {
+    const line = (speakClinicFact(source.excerpt, question) || source.excerpt).trim();
+    if (!line || seen.has(line)) continue;
+    seen.add(line);
+    spoken.push(line);
+  }
+  return spoken.join(" ") || NOT_ENOUGH;
 }
 
 export function knowledgePrompt(sources: SupportingSource[]): string {

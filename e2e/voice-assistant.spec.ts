@@ -10,6 +10,7 @@ test.describe("MediCare receptionist", () => {
   test("books from typed text against the local database", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByText("Fictional clinic demo")).toBeVisible();
+    await expect(page.getByText(/She can take questions about hours/)).toBeVisible();
     const input = page.getByLabel("Type your message");
     await input.fill("I need a follow-up with Dr. Chen on Friday at 10:30 am. My name is Alex Rivera.");
     await page.getByRole("button", { name: "Send" }).click();

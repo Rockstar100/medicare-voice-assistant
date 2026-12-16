@@ -101,15 +101,16 @@ function detectLanguage(text: string): "en" | "hi" | "hinglish" | null {
 async function createSession(db: Db, now: Date): Promise<SessionRow> {
   const id = crypto.randomUUID();
   const expires = new Date(now.getTime() + maxLimit()).toISOString();
+  const stamp = now.toISOString();
   await db.query(
     `INSERT INTO sessions (id, created_at, last_seen_at, expires_at, language)
      VALUES ($1, $2, $2, $3, 'en')`,
-    [id, now.toISOString(), expires]
+    [id, stamp, expires]
   );
   await db.query(`INSERT INTO booking_drafts (session_id, state, updated_at) VALUES ($1, $2::jsonb, $3)`, [
     id,
     JSON.stringify(emptyDraft()),
-    now.toISOString(),
+    stamp,
   ]);
   return {
     id,
@@ -269,16 +270,29 @@ async function finish(
   now: Date,
   extra: Partial<TurnResult> & { userMessage?: string; ensureEmergency?: boolean } = {}
 ): Promise<TurnResult> {
-  let brief = response;
-  if (session.channelNote) brief = `${brief}\nSpoken replies in this browser are in English.`;
-  let text = await speakFacts(brief, extra.userMessage ?? "");
+  let text = response;
+  if (session.channelNote) text = `${text} ${session.channelNote}`;
   if (extra.ensureEmergency && !/\b911\b/.test(text)) text = `${text} Call 911.`.trim();
-  await saveDraft(db, session.id, draft, now);
-  await addTranscript(db, session.id, "assistant", text, now);
+  const stamp = now.toISOString();
   await db.query(
-    `UPDATE sessions SET last_seen_at = $2, turn_count = turn_count + 1, language = $3,
-      introduced = true, language_note_sent = $4, last_topic = $5 WHERE id = $1`,
-    [session.id, now.toISOString(), session.language, session.language_note_sent, session.last_topic]
+    `WITH saved AS (
+       INSERT INTO booking_drafts (session_id, state, updated_at) VALUES ($1, $2::jsonb, $3)
+       ON CONFLICT (session_id) DO UPDATE SET state = EXCLUDED.state, updated_at = EXCLUDED.updated_at
+     ),
+     noted AS (
+       INSERT INTO transcripts (session_id, role, content, created_at) VALUES ($1, 'assistant', $4, $3)
+     )
+     UPDATE sessions SET last_seen_at = $3, turn_count = turn_count + 1, language = $5,
+       introduced = true, language_note_sent = $6, last_topic = $7 WHERE id = $1`,
+    [
+      session.id,
+      JSON.stringify(draft),
+      stamp,
+      text.slice(0, 2000),
+      session.language,
+      session.language_note_sent,
+      session.last_topic,
+    ]
   );
   return {
     sessionId: session.id,
@@ -452,6 +466,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
       timeoutNote = "The previous conversation timed out.\n";
     }
   }
+  const created = !session;
   if (!session) session = await createSession(db, now);
 
   if (input.idempotencyKey) {
@@ -487,7 +502,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     session.language = language;
   }
   const annotated = annotate(session, input.channel, message);
-  let draft = await loadDraft(db, session.id);
+  let draft = created ? emptyDraft() : await loadDraft(db, session.id);
   (draft as Draft & { sessionId: string }).sessionId = session.id;
   await addTranscript(db, session.id, "user", message, now);
 
@@ -498,6 +513,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
 
   const lead = `${timeoutNote}${correctionLead(interpreted.changedDate, interpreted.changedTime, draft)}`;
   let result: TurnResult;
+  let speak = true;
 
   const heard = { userMessage: message };
   if (interpreted.action.type === "emergency") {
@@ -510,6 +526,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     const notes = found.enough
       ? `Answer only from these clinic notes.\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
       : "The clinic notes do not contain an answer. Do not guess.";
+    if (!found.enough) speak = false;
     result = await finish(db, annotated, draft, `${lead}${notes}`, now, { ...heard, sources: found.sources });
   } else if (interpreted.action.type === "handoff") {
     result = await createHandoff(db, annotated, draft, interpreted.action.reason, now, lead, message);
@@ -527,9 +544,11 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     const query = resolveFollowUp(message, session.last_topic);
     const found = searchKnowledge(query);
     if (found.enough) annotated.last_topic = query.slice(0, 160);
+    const aboutMira = /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\b|\b(?:ai|bot|robot|human|real person|mira)\b|\byour name\b/i.test(message);
     const notes = found.enough
       ? `Clinic notes:\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
       : "No clinic note matches this. Do not guess a price, hour, address, or policy.";
+    if (!found.enough && !aboutMira) speak = false;
     const progress = draft.date || draft.proposal
       ? `A booking is in progress and is not confirmed. Day: ${draft.date ?? "not set"}. Time: ${draft.time ?? "not set"}.`
       : "No visit is in progress.";
@@ -542,6 +561,47 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   } else {
     const proposed = await proposeFromDraft(db, session.id, draft, now, draft.pending?.appointmentId);
     result = await finish(db, annotated, proposed.draft, `${lead}${proposed.speech}`.trim(), now, { ...heard, card: proposed.card });
+  }
+
+  if (input.complete && !result.replayed && speak) {
+    const earlier = await db.query<{ role: string; content: string }>(
+      `SELECT role, content FROM transcripts WHERE session_id = $1 ORDER BY id DESC LIMIT 8`,
+      [result.sessionId]
+    );
+    const history = earlier
+      .reverse()
+      .slice(0, -1)
+      .map((row) => `${row.role}: ${row.content}`)
+      .join("\n");
+    try {
+      const spoken = (
+        await input.complete(
+          `${history ? `Earlier in this conversation:\n${history}\n\n` : ""}Desk decision. Say it in your own words. Do not copy the wording. Keep every name, time, price, phone number, and whether a visit is booked.\n\n${result.response}`,
+          message
+        )
+      ).trim();
+      if (spoken) {
+        result.response = spoken.slice(0, 600);
+        await db.query(
+          `UPDATE transcripts SET content = $1 WHERE id = (
+             SELECT id FROM transcripts WHERE session_id = $2 AND role = 'assistant' ORDER BY id DESC LIMIT 1
+           )`,
+          [result.response, result.sessionId]
+        );
+      }
+    } catch {
+      // The desk decision stays if the reply writer does not answer.
+    }
+  }
+
+  if (interpreted.action.type === "emergency" && !/\b911\b/.test(result.response)) {
+    result.response = `${result.response} Call 911.`.trim();
+    await db.query(
+      `UPDATE transcripts SET content = $1 WHERE id = (
+         SELECT id FROM transcripts WHERE session_id = $2 AND role = 'assistant' ORDER BY id DESC LIMIT 1
+       )`,
+      [result.response, result.sessionId]
+    );
   }
 
   if (input.idempotencyKey) {

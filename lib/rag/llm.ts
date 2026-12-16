@@ -89,27 +89,36 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
   }
 }
 
+export interface GenerateOptions {
+  attempts?: number;
+  timeoutMs?: number;
+  /** One short reply for the receptionist. Skips long reasoning. */
+  fast?: boolean;
+}
+
 export async function generateResponse(
   systemPrompt: string,
   userMessage: string,
   context: string,
   tools?: Tool[],
-  conversationHistory?: Message[]
+  conversationHistory?: Message[],
+  options?: GenerateOptions
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   const provider = getAvailableProvider();
-  const maxRetries = 3;
-  const timeoutMs = 15000; // 15 second timeout
+  const maxRetries = options?.attempts ?? 3;
+  const timeoutMs = options?.timeoutMs ?? 15000;
+  const fast = options?.fast === true;
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
       const generatePromise = provider === "google"
-        ? generateGoogleResponse(systemPrompt, userMessage, context, tools, conversationHistory)
+        ? generateGoogleResponse(systemPrompt, userMessage, context, tools, conversationHistory, fast)
         : provider === "azure"
-          ? generateAzureResponse(systemPrompt, userMessage, context, tools, conversationHistory)
+          ? generateAzureResponse(systemPrompt, userMessage, context, tools, conversationHistory, fast)
           : provider === "llama"
-            ? generateLlamaResponse(systemPrompt, userMessage, context, tools, conversationHistory)
-            : generateOpenAIResponse(systemPrompt, userMessage, context, tools, conversationHistory);
+            ? generateLlamaResponse(systemPrompt, userMessage, context, tools, conversationHistory, fast)
+            : generateOpenAIResponse(systemPrompt, userMessage, context, tools, conversationHistory, fast);
 
       return await withTimeout(generatePromise, timeoutMs);
     } catch (error) {
@@ -132,7 +141,8 @@ export async function generateResponse(
             context,
             tools,
             fallbackModel,
-            conversationHistory
+            conversationHistory,
+            fast
           );
           return await withTimeout(fallbackPromise, timeoutMs);
         } catch {
@@ -162,7 +172,8 @@ export async function generateResponse(
               context,
               tools,
               fallbackModel,
-              conversationHistory
+              conversationHistory,
+              fast
             );
             return await withTimeout(fallbackPromise, timeoutMs);
           } catch {
@@ -209,7 +220,8 @@ async function completeChat(
   client: OpenAI,
   model: string,
   messages: OpenAI.Chat.ChatCompletionMessageParam[],
-  tools?: Tool[]
+  tools?: Tool[],
+  fast = false
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   const shared = {
     model,
@@ -222,8 +234,8 @@ async function completeChat(
   const newer = /^gpt-5|^o[134]/.test(model);
   const completion = await client.chat.completions.create(
     newer
-      ? { ...shared, max_completion_tokens: 1500, reasoning_effort: "minimal" }
-      : { ...shared, temperature: 0.7, max_tokens: 150 }
+      ? { ...shared, max_completion_tokens: 1500, reasoning_effort: "minimal" as const }
+      : { ...shared, temperature: fast ? 0.4 : 0.7, max_tokens: fast ? 120 : 150 }
   );
 
   const message = completion.choices[0].message;
@@ -250,14 +262,16 @@ async function generateOpenAIResponse(
   userMessage: string,
   context: string,
   tools?: Tool[],
-  conversationHistory?: Message[]
+  conversationHistory?: Message[],
+  fast = false
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   const openai = new OpenAI({ apiKey: providerKey() });
   return completeChat(
     openai,
     getOpenAIModel(),
     chatMessages(systemPrompt, userMessage, context, conversationHistory),
-    tools
+    tools,
+    fast
   );
 }
 
@@ -266,7 +280,8 @@ async function generateAzureResponse(
   userMessage: string,
   context: string,
   tools?: Tool[],
-  conversationHistory?: Message[]
+  conversationHistory?: Message[],
+  fast = false
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   const endpoint = process.env.AZURE_OPENAI_ENDPOINT?.trim().replace(/\/$/, "");
   if (!endpoint) throw new Error("AZURE_OPENAI_ENDPOINT must be an https Azure resource URL.");
@@ -280,7 +295,7 @@ async function generateAzureResponse(
   let lastError: Error | null = null;
   for (const model of models) {
     try {
-      const answered = await completeChat(client, model, messages, tools);
+      const answered = await completeChat(client, model, messages, tools, fast);
       if (!answered.response.trim() && !(answered.toolCalls && answered.toolCalls.length > 0)) {
         lastError = new Error(`${model} returned no reply.`);
         continue;
@@ -298,7 +313,8 @@ async function generateLlamaResponse(
   userMessage: string,
   context: string,
   tools?: Tool[],
-  conversationHistory?: Message[]
+  conversationHistory?: Message[],
+  fast = false
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   const baseURL = llamaBaseUrl();
   if (!baseURL) throw new Error("LLAMA_BASE_URL must be an https Llama endpoint, or http://127.0.0.1 for a local server.");
@@ -307,7 +323,8 @@ async function generateLlamaResponse(
     client,
     llamaModel(),
     chatMessages(systemPrompt, userMessage, context, conversationHistory),
-    tools
+    tools,
+    fast
   );
 }
 
@@ -317,7 +334,8 @@ async function generateGoogleResponseWithModel(
   context: string,
   tools: Tool[] | undefined,
   modelName: string,
-  conversationHistory?: Message[]
+  conversationHistory?: Message[],
+  fast = false
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   const genAI = new GoogleGenerativeAI(providerKey());
   
@@ -358,7 +376,10 @@ async function generateGoogleResponseWithModel(
 
   const prompt = promptParts.join("\n");
 
-  const result = await model.generateContent(prompt);
+  const result = await model.generateContent({
+    contents: [{ role: "user", parts: [{ text: prompt }] }],
+    generationConfig: fast ? { maxOutputTokens: 120, temperature: 0.4 } : undefined,
+  });
   const response = result.response;
 
   // Check for function calls
@@ -389,9 +410,9 @@ async function generateGoogleResponse(
   userMessage: string,
   context: string,
   tools?: Tool[],
-  conversationHistory?: Message[]
+  conversationHistory?: Message[],
+  fast = false
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
-  // Default to gemini-3.5-flash-lite (better free tier: 1500 req/day vs 20 for 3.8-flash)
   const modelName = getGoogleModel();
-  return generateGoogleResponseWithModel(systemPrompt, userMessage, context, tools, modelName, conversationHistory);
+  return generateGoogleResponseWithModel(systemPrompt, userMessage, context, tools, modelName, conversationHistory, fast);
 }

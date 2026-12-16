@@ -5,9 +5,10 @@ import { CLINIC } from "@/lib/clinic/catalog";
 import { getDatabase } from "@/lib/db/client";
 import { prepareDatabase } from "@/lib/db/migrate";
 import { limit, originAllowed, readCookie, sessionCookie, SESSION_COOKIE } from "@/lib/http";
+import { resolveChatProvider } from "@/lib/providers/config";
+import { MIRA_FACTS, RECEPTIONIST_VOICE_PROMPT } from "@/lib/prompts/receptionist";
 import { searchKnowledge } from "@/lib/rag/grounded";
-import { speakFacts } from "@/lib/rag/llm";
-import { MIRA_FACTS } from "@/lib/prompts/receptionist";
+import { generateResponse, speakFacts } from "@/lib/rag/llm";
 import { isSession, requirePermission } from "@/lib/auth/guard";
 import { logError } from "@/lib/security/redact";
 
@@ -82,12 +83,28 @@ export async function POST(request: NextRequest) {
 
   try {
     await prepareDatabase(database);
+    const provider = resolveChatProvider(process.env);
     const result = await handlePatientMessage(database, {
       sessionId: readCookie(request, SESSION_COOKIE),
       message: body.message,
       channel: body.channel ?? "text",
       idempotencyKey: request.headers.get("idempotency-key"),
       bookedBy: auth.userId,
+      complete: provider.ok
+        ? async (instructions, user) => {
+            const spoken = await generateResponse(
+              `${RECEPTIONIST_VOICE_PROMPT}\nSay the desk decision in your own words. One or two short sentences. Do not copy it. Do not add a time, price, name, or booking that is not in the decision.`,
+              user,
+              instructions,
+              undefined,
+              undefined,
+              { attempts: 1, timeoutMs: 8000, fast: true }
+            );
+            const text = spoken.response.replace(/\s+/g, " ").trim();
+            if (!text) throw new Error("The receptionist did not answer.");
+            return text.slice(0, 600);
+          }
+        : undefined,
     });
     const response = NextResponse.json(result);
     response.headers.set("Set-Cookie", sessionCookie(result.sessionId));
