@@ -40,6 +40,9 @@ export async function POST(request: NextRequest) {
     if (decision.action.type === "emergency") {
       return NextResponse.json({ response: EMERGENCY_REPLY, sources: [], card: null, persistence: "not_configured" });
     }
+    if (decision.action.type === "greeting") {
+      return NextResponse.json({ response: decision.action.speech, sources: [], card: null, persistence: "not_configured" });
+    }
     if (decision.action.type !== "knowledge") {
       return NextResponse.json({ response: NOT_STORED, sources: [], card: null, persistence: "not_configured" });
     }

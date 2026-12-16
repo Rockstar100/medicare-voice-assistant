@@ -498,6 +498,8 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     result = await affirm(db, annotated, draft, input.idempotencyKey, now, lead, input.bookedBy ?? null);
   } else if (interpreted.action.type === "reschedule") {
     result = await startReschedule(db, annotated, draft, now, lead);
+  } else if (interpreted.action.type === "greeting") {
+    result = await finish(db, annotated, draft, interpreted.action.speech, now);
   } else {
     const proposed = await proposeFromDraft(db, session.id, draft, now, draft.pending?.appointmentId);
     result = await finish(db, annotated, proposed.draft, `${lead}${proposed.speech}`.trim(), now, { card: proposed.card });

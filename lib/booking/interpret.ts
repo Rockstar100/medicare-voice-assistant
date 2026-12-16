@@ -47,6 +47,7 @@ export type TurnAction =
   | { type: "reschedule" }
   | { type: "waitlist" }
   | { type: "affirm" }
+  | { type: "greeting"; speech: string }
   | { type: "scheduling" };
 
 export interface Interpretation {
@@ -272,6 +273,20 @@ function isEmergency(text: string): boolean {
   return /\b(chest pain|can'?t breathe|cannot breathe|suicid|stroke|unconscious|severe bleeding|heart attack|not breathing)\b/i.test(text);
 }
 
+function greetingSpeech(text: string): string | null {
+  const trimmed = text.trim().toLowerCase().replace(/[!.,?]+$/g, "").replace(/\s+/g, " ");
+  if (/^(?:thanks|thank you|thankyou|ok thanks)$/.test(trimmed)) {
+    return "You're welcome. Anything else I can help with?";
+  }
+  if (/^(?:bye|goodbye|good night|see you)$/.test(trimmed)) {
+    return "Take care. The clinic number is 415-555-0123 if you need us.";
+  }
+  if (/^(?:hi|hello|hey|hiya|howdy|good morning|good afternoon|good evening|namaste|namaskar|salaam|salam|how are you|how's it going|hows it going)(?: there)?$/.test(trimmed)) {
+    return "Hi. I can answer a clinic question or book a visit. What do you need?";
+  }
+  return null;
+}
+
 export function nextMissingQuestion(draft: Draft): string | null {
   if (draft.ambiguousTime) return "Did you mean morning or afternoon?";
   if (!draft.date) return "Of course. What day works for you?";
@@ -290,6 +305,27 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
 
   if (isEmergency(text)) {
     return { draft: next, action: { type: "emergency" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  const greeting = greetingSpeech(text);
+  const bookingStarted = Boolean(
+    draft.date ||
+      draft.time ||
+      draft.timePreference ||
+      draft.visitType ||
+      draft.patientName ||
+      draft.phone ||
+      draft.doctorId ||
+      draft.proposal ||
+      draft.pending
+  );
+  if (greeting && !bookingStarted) {
+    return {
+      draft: next,
+      action: { type: "greeting", speech: greeting },
+      invalidateProposal: false,
+      changedDate: false,
+      changedTime: false,
+    };
   }
   if (isClinicQuestion(text)) {
     return { draft: next, action: { type: "knowledge" }, invalidateProposal: false, changedDate: false, changedTime: false };

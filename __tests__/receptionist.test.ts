@@ -90,6 +90,14 @@ describe("receptionist booking and voice", () => {
     delete process.env.DATABASE_URL;
   });
 
+  it("answers a greeting without starting a booking", async () => {
+    const turn = await say("hi");
+    expect(turn.response).toBe("Hi. I can answer a clinic question or book a visit. What do you need?");
+    expect(turn.draft.date).toBeNull();
+    expect(turn.card).toBeNull();
+    expect(await bookedCount()).toBe(0);
+  });
+
   it("does not invent a date or time when someone only wants to book", async () => {
     const turn = await say("I want to book");
     expect(turn.response).toBe("Of course. What day works for you?");
