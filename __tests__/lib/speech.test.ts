@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createSpeaker, describeMicError, splitIntoChunks } from "../../lib/speech";
+import {
+  createSpeaker,
+  describeMicError,
+  describeSpeechError,
+  speechErrorDisablesVoice,
+  splitIntoChunks,
+} from "../../lib/speech";
 
 type FakeUtterance = {
   text: string;
@@ -185,6 +191,35 @@ describe("createSpeaker", () => {
     expect(speaker.isSupported()).toBe(false);
     expect(speaker.speak("Hi there.", { onError })).toBe(false);
     expect(onError).toHaveBeenCalledWith("unsupported");
+  });
+});
+
+describe("describeSpeechError", () => {
+  it("explains a blocked or failed voice engine without raw codes", () => {
+    expect(describeSpeechError("not-allowed")).toContain("Replay");
+    for (const code of [
+      "synthesis-failed",
+      "synthesis-unavailable",
+      "audio-hardware",
+      "language-unavailable",
+      "voice-unavailable",
+    ]) {
+      const message = describeSpeechError(code);
+      expect(message).toContain("read the answers");
+      expect(message).not.toContain(code);
+      expect(speechErrorDisablesVoice(code)).toBe(true);
+    }
+  });
+
+  it("keeps a one-off failure retryable", () => {
+    expect(describeSpeechError("audio-busy")).toContain("Replay");
+    expect(speechErrorDisablesVoice("audio-busy")).toBe(false);
+    expect(speechErrorDisablesVoice("not-allowed")).toBe(false);
+  });
+
+  it("stays quiet when we stopped the speech ourselves", () => {
+    expect(describeSpeechError("canceled")).toBeNull();
+    expect(describeSpeechError("interrupted")).toBeNull();
   });
 });
 
