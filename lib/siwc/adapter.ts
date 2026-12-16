@@ -48,7 +48,7 @@ export function evaluateSiwc(env: NodeJS.ProcessEnv, host: string): { available:
     return {
       available: false,
       reason:
-        "ChatGPT plan usage is documented for local open-source hosts. This hosted clinic app is not an approved commercial integration, and publishing the repository does not make a public deployment eligible. Identity sign-in is a separate trial and is not enabled. The clinic API key is not used as a substitute.",
+        "ChatGPT sign-in is off on this public site. It can run on your own computer at 127.0.0.1. Demo sign-in still works, and a ChatGPT token is never used for voice.",
     };
   }
   const hostname = host.replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
