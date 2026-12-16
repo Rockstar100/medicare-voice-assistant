@@ -266,11 +266,12 @@ async function finish(
   draft: Draft,
   response: string,
   now: Date,
-  extra: Partial<TurnResult> & { userMessage?: string } = {}
+  extra: Partial<TurnResult> & { userMessage?: string; ensureEmergency?: boolean } = {}
 ): Promise<TurnResult> {
   let brief = response;
   if (session.channelNote) brief = `${brief}\nSpoken replies in this browser are in English.`;
-  const text = await speakFacts(brief, extra.userMessage ?? "");
+  let text = await speakFacts(brief, extra.userMessage ?? "");
+  if (extra.ensureEmergency && !/\b911\b/.test(text)) text = `${text} Call 911.`.trim();
   await saveDraft(db, session.id, draft, now);
   await addTranscript(db, session.id, "assistant", text, now);
   await db.query(
@@ -500,7 +501,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   const heard = { userMessage: message };
   if (interpreted.action.type === "emergency") {
     await recordMetric(db, "emergency_redirect");
-    result = await finish(db, annotated, draft, `${lead}${EMERGENCY_FACTS}`, now, heard);
+    result = await finish(db, annotated, draft, `${lead}${EMERGENCY_FACTS}`, now, { ...heard, ensureEmergency: true });
   } else if (interpreted.action.type === "knowledge") {
     const query = resolveFollowUp(message, session.last_topic);
     const found = searchKnowledge(query);

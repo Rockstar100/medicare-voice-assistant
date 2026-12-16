@@ -54,7 +54,6 @@ export async function speakFacts(facts: string, userMessage: string): Promise<st
     );
     const spoken = result.response.replace(/\s+/g, " ").trim();
     if (!spoken) return brief;
-    if (/\b911\b/.test(brief) && !/\b911\b/.test(spoken)) return `${spoken} Call 911.`;
     return spoken;
   } catch {
     return brief;

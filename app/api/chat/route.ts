@@ -40,7 +40,9 @@ export async function POST(request: NextRequest) {
   if (!database) {
     const decision = interpret(emptyDraft(), body.message, new Date());
     if (decision.action.type === "emergency") {
-      return NextResponse.json({ response: await speakFacts(EMERGENCY_FACTS, body.message), sources: [], card: null, persistence: "not_configured" });
+      const spoken = await speakFacts(EMERGENCY_FACTS, body.message);
+      const response = /\b911\b/.test(spoken) ? spoken : `${spoken} Call 911.`.trim();
+      return NextResponse.json({ response, sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type === "greeting") {
       const greeting = decision.action.kind === "bye"
