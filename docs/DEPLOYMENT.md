@@ -6,12 +6,12 @@ This app is a fictional San Francisco clinic demo. It is not for real patients a
 
 - `DATABASE_URL` for any confirmed booking. Use a Postgres instance you already operate, or `pglite:./data/clinic` for a local file. An empty value keeps Mira on clinic questions and refuses to confirm a visit. A Supabase session pooler URL uses port 5432 and `sslmode=no-verify`, because the direct database host is IPv6-only and node-pg treats `sslmode=require` as full certificate verification.
 - `OPENAI_API_KEY` and `VOICE_PROVIDER=live` for GPT-Live. Without them, the page stays on the labeled browser-speech fallback.
-- `CHAT_PROVIDER` when both Gemini and OpenAI keys are present.
+- `CHAT_PROVIDER` when more than one chat credential is present. Llama chat uses `LLAMA_API_KEY`, `LLAMA_BASE_URL`, and optional `LLAMA_MODEL`.
 - `SESSION_SECRET` so patient, receptionist, and admin sign-in cookies cannot be forged.
 - `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` for the extra staff-password form. A signed-in admin can open staff tools without that password.
 - To test with your own ChatGPT plan, run the app at `http://127.0.0.1` with `CHATGPT_PLAN_USAGE=local` and `SIWC_ENCRYPTION_KEY`. OpenAI finishes that sign-in only on that address. Plan tokens are not used for voice.
 
-Optional: `GOOGLE_API_KEY`, notification URLs, `CRON_SECRET`, `OPENAI_LIVE_USD_PER_MINUTE`.
+Optional: `GOOGLE_API_KEY`, `LLAMA_API_KEY`, `LLAMA_BASE_URL`, `LLAMA_MODEL`, notification URLs, `CRON_SECRET`, `OPENAI_LIVE_USD_PER_MINUTE`.
 
 ## Deploy
 

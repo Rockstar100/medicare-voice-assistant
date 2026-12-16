@@ -47,13 +47,13 @@ export default function LoginPage() {
       : "ChatGPT sign-in did not finish.";
   });
   const [pending, setPending] = useState(false);
-  const [chatgpt, setChatgpt] = useState<{ available: boolean; reason?: string } | null>(null);
+  const [chatgpt, setChatgpt] = useState(false);
 
   useEffect(() => {
     void fetch("/api/siwc/status")
       .then((response) => response.json())
-      .then((data: { available?: boolean; reason?: string }) => setChatgpt({ available: Boolean(data.available), reason: data.reason }))
-      .catch(() => setChatgpt({ available: false }));
+      .then((data: { available?: boolean }) => setChatgpt(Boolean(data.available)))
+      .catch(() => setChatgpt(false));
   }, []);
 
   async function continueWithChatgpt() {
@@ -148,9 +148,9 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <section className="mt-6 rounded-xl border border-stone-200 bg-white p-5">
-          <h2 className="font-medium">ChatGPT</h2>
-          {chatgpt?.available ? (
+        {chatgpt && (
+          <section className="mt-6 rounded-xl border border-stone-200 bg-white p-5">
+            <h2 className="font-medium">ChatGPT</h2>
             <button
               type="button"
               disabled={pending}
@@ -159,12 +159,8 @@ export default function LoginPage() {
             >
               Continue with ChatGPT
             </button>
-          ) : (
-            <p className="mt-2 text-sm text-stone-600">
-              {chatgpt?.reason || "Checking whether ChatGPT sign-in can run here."}
-            </p>
-          )}
-        </section>
+          </section>
+        )}
 
         <div className="mt-6 space-y-2">
           <p className="text-sm font-medium text-stone-700">Demo accounts</p>

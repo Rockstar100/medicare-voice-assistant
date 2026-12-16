@@ -1,13 +1,14 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
-import { resolveChatProvider } from "../providers/config";
+import { llamaBaseUrl, llamaModel, resolveChatProvider } from "../providers/config";
 import {
+  getAzureChatModels,
   getGoogleFallbackModel,
   getGoogleModel,
   getOpenAIModel,
 } from "./models";
 
-export type LLMProvider = "openai" | "google";
+export type LLMProvider = "openai" | "google" | "azure" | "llama";
 
 interface Tool {
   type: string;
@@ -81,9 +82,13 @@ export async function generateResponse(
 
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      const generatePromise = provider === "openai"
-        ? generateOpenAIResponse(systemPrompt, userMessage, context, tools, conversationHistory)
-        : generateGoogleResponse(systemPrompt, userMessage, context, tools, conversationHistory);
+      const generatePromise = provider === "google"
+        ? generateGoogleResponse(systemPrompt, userMessage, context, tools, conversationHistory)
+        : provider === "azure"
+          ? generateAzureResponse(systemPrompt, userMessage, context, tools, conversationHistory)
+          : provider === "llama"
+            ? generateLlamaResponse(systemPrompt, userMessage, context, tools, conversationHistory)
+            : generateOpenAIResponse(systemPrompt, userMessage, context, tools, conversationHistory);
 
       return await withTimeout(generatePromise, timeoutMs);
     } catch (error) {
@@ -158,52 +163,47 @@ export async function generateResponse(
   throw lastError || new Error("Failed to generate response");
 }
 
-async function generateOpenAIResponse(
+function chatMessages(
   systemPrompt: string,
   userMessage: string,
   context: string,
-  tools?: Tool[],
   conversationHistory?: Message[]
-): Promise<{ response: string; toolCalls?: ToolCall[] }> {
-  const openai = new OpenAI({
-    apiKey: providerKey(),
-  });
-
+): OpenAI.Chat.ChatCompletionMessageParam[] {
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
     { role: "system", content: systemPrompt },
   ];
-
-  // Add conversation history if provided
   if (conversationHistory && conversationHistory.length > 0) {
     conversationHistory.forEach((msg) => {
-      messages.push({
-        role: msg.role,
-        content: msg.content,
-      });
+      messages.push({ role: msg.role, content: msg.content });
     });
   }
-
-  // Add current message with context
   messages.push({
     role: "user",
     content: `Context from knowledge base:\n${context}\n\nUser question: ${userMessage}`,
   });
+  return messages;
+}
 
-  // Use env var if set, otherwise default to gpt-6-luna (cost-effective)
-  const model = getOpenAIModel();
-
-  const params: OpenAI.Chat.ChatCompletionCreateParamsNonStreaming = {
+async function completeChat(
+  client: OpenAI,
+  model: string,
+  messages: OpenAI.Chat.ChatCompletionMessageParam[],
+  tools?: Tool[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  const shared = {
     model,
     messages,
-    temperature: 0.7,
-    max_tokens: 150,
     ...(tools && tools.length > 0 && {
       tools: tools as OpenAI.Chat.ChatCompletionTool[],
-      tool_choice: "auto",
+      tool_choice: "auto" as const,
     }),
   };
-
-  const completion = await openai.chat.completions.create(params);
+  const newer = /^gpt-5|^o[134]/.test(model);
+  const completion = await client.chat.completions.create(
+    newer
+      ? { ...shared, max_completion_tokens: 800 }
+      : { ...shared, temperature: 0.7, max_tokens: 150 }
+  );
 
   const message = completion.choices[0].message;
 
@@ -222,6 +222,67 @@ async function generateOpenAIResponse(
     response: message.content || "",
     toolCalls: toolCalls && toolCalls.length > 0 ? toolCalls : undefined,
   };
+}
+
+async function generateOpenAIResponse(
+  systemPrompt: string,
+  userMessage: string,
+  context: string,
+  tools?: Tool[],
+  conversationHistory?: Message[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  const openai = new OpenAI({ apiKey: providerKey() });
+  return completeChat(
+    openai,
+    getOpenAIModel(),
+    chatMessages(systemPrompt, userMessage, context, conversationHistory),
+    tools
+  );
+}
+
+async function generateAzureResponse(
+  systemPrompt: string,
+  userMessage: string,
+  context: string,
+  tools?: Tool[],
+  conversationHistory?: Message[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  const endpoint = process.env.AZURE_OPENAI_ENDPOINT?.trim().replace(/\/$/, "");
+  if (!endpoint) throw new Error("AZURE_OPENAI_ENDPOINT must be an https Azure resource URL.");
+  const client = new OpenAI({
+    apiKey: providerKey(),
+    baseURL: `${endpoint}/openai/v1`,
+  });
+  const models = getAzureChatModels();
+  if (models.length === 0) throw new Error("AZURE_OPENAI_MODELS must list at least one deployment name.");
+  const messages = chatMessages(systemPrompt, userMessage, context, conversationHistory);
+  let lastError: Error | null = null;
+  for (const model of models) {
+    try {
+      return await completeChat(client, model, messages, tools);
+    } catch (error) {
+      lastError = error as Error;
+    }
+  }
+  throw lastError || new Error("Azure chat did not answer.");
+}
+
+async function generateLlamaResponse(
+  systemPrompt: string,
+  userMessage: string,
+  context: string,
+  tools?: Tool[],
+  conversationHistory?: Message[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  const baseURL = llamaBaseUrl();
+  if (!baseURL) throw new Error("LLAMA_BASE_URL must be an https Llama endpoint, or http://127.0.0.1 for a local server.");
+  const client = new OpenAI({ apiKey: providerKey(), baseURL });
+  return completeChat(
+    client,
+    llamaModel(),
+    chatMessages(systemPrompt, userMessage, context, conversationHistory),
+    tools
+  );
 }
 
 async function generateGoogleResponseWithModel(
