@@ -249,7 +249,7 @@ export function statusLabel(status: ProviderStatus): string {
     case "not_configured":
       return "Not configured";
     case "configured_unverified":
-      return "Configured, not verified";
+      return "Saved. A live check has not been run.";
     case "verified":
       return "Verified";
     case "invalid_credential":

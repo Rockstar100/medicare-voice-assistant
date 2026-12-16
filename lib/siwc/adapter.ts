@@ -58,19 +58,39 @@ function requestHostname(host: string): string {
   return host.replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
 }
 
+export function siwcHostKind(host: string): "loopback" | "vercel" | "other" {
+  const hostname = requestHostname(host);
+  if (hostname === "127.0.0.1") return "loopback";
+  if (hostname.endsWith(".vercel.app")) return "vercel";
+  return "other";
+}
+
+/** Callback for this request. Loopback stays on http://127.0.0.1. The Vercel clinic uses https on its own host. */
+export function siwcCallbackUri(hostHeader: string): string | null {
+  const host = hostHeader.split(",")[0].trim();
+  const kind = siwcHostKind(host);
+  if (kind === "loopback") {
+    const port = host.includes(":") ? host.slice(host.lastIndexOf(":") + 1) : "3000";
+    return `http://127.0.0.1:${port}/api/siwc/callback`;
+  }
+  if (kind === "vercel") return `https://${requestHostname(host)}/api/siwc/callback`;
+  return null;
+}
+
 export function evaluateSiwc(env: NodeJS.ProcessEnv, host: string): { available: true } | { available: false; reason: string } {
-  if (env.CHATGPT_PLAN_USAGE !== "local") {
+  const usage = env.CHATGPT_PLAN_USAGE;
+  if (usage !== "local" && usage !== "vercel") {
     return {
       available: false,
       reason:
-        "Your own ChatGPT plan can be tested on this computer at http://127.0.0.1. Set CHATGPT_PLAN_USAGE=local and SIWC_ENCRYPTION_KEY, then choose Continue with ChatGPT. Demo accounts still work on this address. Voice stays on the clinic setup.",
+        "Set CHATGPT_PLAN_USAGE=local and SIWC_ENCRYPTION_KEY to use your own ChatGPT plan on this computer at http://127.0.0.1 or on this Vercel clinic. Voice stays on the clinic setup.",
     };
   }
-  if (requestHostname(host) !== "127.0.0.1") {
+  if (siwcHostKind(host) === "other") {
     return {
       available: false,
       reason:
-        "OpenAI finishes ChatGPT sign-in only at http://127.0.0.1, so this address keeps the demo accounts. Your plan is used for text on that local test. Voice stays on the clinic setup.",
+        "ChatGPT sign-in runs at http://127.0.0.1 and on this Vercel clinic. Voice stays on the clinic setup.",
     };
   }
   if (!env.SIWC_ENCRYPTION_KEY) {
@@ -111,8 +131,9 @@ export function authorizeUrl(input: {
   clientId?: string;
   hostId: string;
 }): string {
-  if (!input.redirectUri.startsWith("http://127.0.0.1:") || !input.redirectUri.endsWith("/api/siwc/callback")) {
-    throw new Error("Redirect URI must be the exact loopback callback.");
+  const canonical = siwcCallbackUri(new URL(input.redirectUri).host);
+  if (!canonical || input.redirectUri !== canonical) {
+    throw new Error("Redirect URI must be the loopback callback or this Vercel clinic callback.");
   }
   const params = new URLSearchParams({
     client_id: input.clientId || "dynamic_agent_client",
