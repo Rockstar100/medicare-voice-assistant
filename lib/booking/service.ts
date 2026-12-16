@@ -5,6 +5,7 @@ import type { Db } from "../db/client";
 import { NOT_ENOUGH, excerptReply, resolveFollowUp, searchKnowledge, type SupportingSource } from "../rag/grounded";
 import { redact } from "../security/redact";
 import { formatSpokenWhen } from "../time/clinic-time";
+import { casualWhen } from "../voice/say";
 import { findOpening, type Opening } from "./schedule";
 import {
   emptyDraft,
@@ -198,24 +199,26 @@ async function storeProposal(db: Db, sessionId: string, proposal: ProposalSnapsh
 }
 
 function spokenWhen(date: string, time: string): string {
-  return formatSpokenWhen(date, time, getClinicTimezone()) ?? `${date} at ${time}`;
+  const full = formatSpokenWhen(date, time, getClinicTimezone()) ?? `${date} at ${time}`;
+  return casualWhen(full);
 }
 
 function readySpeech(proposal: ProposalSnapshot): string {
   const visit = proposal.visitType ? VISITS[proposal.visitType].label : "visit";
-  return `That's ${spokenWhen(proposal.date, proposal.time)} with ${proposal.doctorName}, for ${proposal.patientName}, a ${visit}. Shall I book it?`;
+  const name = proposal.patientName ?? "you";
+  return `Okay. ${spokenWhen(proposal.date, proposal.time)} with ${proposal.doctorName}, a ${visit} for ${name}. Shall I book it?`;
 }
 
 function offerSpeech(proposal: ProposalSnapshot): string {
-  return `There's an opening with ${proposal.doctorName} on ${spokenWhen(proposal.date, proposal.time)}. Would that work?`;
+  return `I can do ${spokenWhen(proposal.date, proposal.time)} with ${proposal.doctorName}. Would that work?`;
 }
 
 function correctionLead(changedDate: boolean, changedTime: boolean, draft: Draft): string {
   if (!changedDate && !changedTime) return "";
   if (changedDate && draft.date) {
     const when = spokenWhen(draft.date, draft.time ?? "12:00").split(" at ")[0];
-    if (!draft.time) return `${when} instead—got it. Morning or afternoon?`;
-    return `${when} instead—got it. `;
+    if (!draft.time) return `${when} instead, got it. Morning or afternoon?`;
+    return `${when} instead, got it. `;
   }
   return "Got it. ";
 }
@@ -268,7 +271,7 @@ async function proposeFromDraft(
   const missing = nextMissingQuestion(draft);
   const canSearch = Boolean(draft.date && (draft.time || draft.timePreference) && draft.visitType);
   if (!canSearch) {
-    return { draft, speech: missing ?? "Sure. What day would work for you?", card: null };
+    return { draft, speech: missing ?? "Of course. What day works for you?", card: null };
   }
   const found = await findOpening(db, now, {
     date: draft.date!,
@@ -279,14 +282,14 @@ async function proposeFromDraft(
     ignoreAppointmentId,
   });
   if (!found.ok) {
-    if (found.reason === "elapsed") return { draft, speech: "That time has already passed. What later time would work?", card: null };
-    if (found.reason === "gap") return { draft, speech: "That clock time doesn't exist when daylight saving changes. What other time works?", card: null };
+    if (found.reason === "elapsed") return { draft, speech: "That time has already passed today. What later time works?", card: null };
+    if (found.reason === "gap") return { draft, speech: "That clock time doesn't exist when the clocks change. What other time works?", card: null };
     if (found.reason === "ambiguous") {
-      return { draft, speech: "That hour happens twice when the clocks change. Do you mean the earlier or later one?", card: null };
+      return { draft, speech: "That hour happens twice when the clocks change. Did you mean the earlier or the later one?", card: null };
     }
-    if (found.reason === "outside") return { draft, speech: "I can book within the next 14 days. What day this week or next would work?", card: null };
-    if (found.reason === "closed") return { draft, speech: "The clinic is closed then. What other day would work?", card: null };
-    return { draft, speech: "I don't have an opening then. I can add a callback request if you'd like.", card: null };
+    if (found.reason === "outside") return { draft, speech: "I can only book the next two weeks. What day this week or next works?", card: null };
+    if (found.reason === "closed") return { draft, speech: "We're closed then. What other day should I check?", card: null };
+    return { draft, speech: "I don't have an opening then. I can ask the desk to call you if you'd like.", card: null };
   }
 
   const phase = !found.alternative && draft.time && draft.patientName && draft.visitType ? "ready" : "offer";
@@ -416,7 +419,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
         now.toISOString(),
       ]);
       session = null;
-      timeoutNote = "That conversation timed out, so I started a new one. ";
+      timeoutNote = "That conversation timed out, so let's start again. ";
     }
   }
   if (!session) session = await createSession(db, now);
@@ -436,12 +439,12 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     ]);
     if (booked[0]) {
       const draft = await loadDraft(db, session.id);
-      return finish(db, annotate(session, input.channel, message), draft, "You're booked. Your confirmation is on screen.", now, {
+      return finish(db, annotate(session, input.channel, message), draft, "You're booked. I'll leave the confirmation on the screen.", now, {
         replayed: true,
         card: {
           kind: "appointment",
           id: booked[0].id,
-          summary: "You're booked. Your confirmation is on screen.",
+          summary: "You're booked.",
           status: "booked",
         },
       });
@@ -481,7 +484,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
       );
       result = await finish(db, annotated, draft, answer, now, { sources: found.sources });
     } else {
-      result = await finish(db, annotated, draft, excerptReply(found.sources), now, { sources: found.sources });
+      result = await finish(db, annotated, draft, excerptReply(found.sources, query), now, { sources: found.sources });
     }
   } else if (interpreted.action.type === "handoff") {
     result = await createHandoff(db, annotated, draft, interpreted.action.reason, now, lead);
@@ -515,7 +518,7 @@ function annotate(session: SessionRow, channel: Channel | undefined, message: st
   const next = { ...session };
   if (channel === "browser" && language && language !== "en" && !session.language_note_sent) {
     next.language_note_sent = true;
-    return { ...next, channelNote: "Spoken replies in this browser mode are English." };
+    return { ...next, channelNote: "I can follow that, and spoken replies in this browser are in English." };
   }
   return next;
 }
@@ -539,7 +542,7 @@ async function createHandoff(
     db,
     session,
     draft,
-    `${lead}I've sent a callback request to the front desk. The reference is ${id.slice(0, 8)}. You have not been transferred to a live person.`,
+    `${lead}I'll ask the front desk to call you back. This isn't a live transfer. The reference is ${id.slice(0, 8)}.`,
     now,
     { card: { kind: "handoff", id, summary: "Callback request", status: "open" } }
   );
@@ -568,7 +571,7 @@ async function lookupBooking(
   const confirmation = message.match(/\bAPT-[A-F0-9]+\b/i)?.[0]?.toUpperCase();
   const phone = draft.phone?.slice(-4);
   if (!draft.patientName || (!confirmation && !phone)) {
-    return finish(db, session, draft, `${lead}I can look that up with the patient's name and either the confirmation number or the last four digits of the phone number.`, now);
+    return finish(db, session, draft, `${lead}I'll need the name on the visit, plus the confirmation number or the last four digits of the phone.`, now);
   }
   const rows = await db.query<{
     id: string;
@@ -587,11 +590,11 @@ async function lookupBooking(
     [draft.patientName, confirmation ?? null, confirmation ? null : phone ?? null]
   );
   if (rows.length !== 1) {
-    return finish(db, session, draft, `${lead}I couldn't find one matching appointment. Please check the name and confirmation number.`, now);
+    return finish(db, session, draft, `${lead}I couldn't find a match. Can you check the name and the confirmation number?`, now);
   }
   const doctor = doctorById(rows[0].doctor_id)?.name ?? "the clinic";
   const when = spokenWhen(rows[0].local_date, rows[0].local_time.slice(0, 5));
-  return finish(db, session, draft, `${lead}I found ${rows[0].patient_name} on ${when} with ${doctor}.`, now, {
+  return finish(db, session, draft, `${lead}${rows[0].patient_name} is down for ${when} with ${doctor}.`, now, {
     card: {
       kind: "appointment",
       id: rows[0].id,
@@ -670,7 +673,7 @@ async function affirm(
 
   const proposal = draft.proposal;
   if (!proposal) {
-    return finish(db, session, draft, `${lead}I don't have an appointment waiting to confirm. What day would work for you?`, now);
+    return finish(db, session, draft, `${lead}I don't have an appointment waiting to confirm. What day works for you?`, now);
   }
   if (new Date(proposal.expiresAt).getTime() <= now.getTime() || proposal.draftRevision !== draft.revision) {
     draft.proposal = null;
@@ -698,7 +701,7 @@ async function affirm(
     if (!moved.ok) {
       return finish(db, session, draft, `${lead}I couldn't move it, so the original visit is unchanged.`, now);
     }
-    return finish(db, session, { ...draft, proposal: null, pending: null }, `${lead}You're booked. Your confirmation is on screen.`, now, {
+    return finish(db, session, { ...draft, proposal: null, pending: null }, `${lead}You're booked. I'll leave the confirmation on the screen.`, now, {
       card: appointmentCard(moved.id, proposal),
       replayed: moved.replayed,
     });
@@ -709,12 +712,12 @@ async function affirm(
     const speech =
       booked.reason === "expired" || booked.reason === "stale"
         ? "That confirmation is no longer valid. What day and time would you like?"
-        : "That time was just taken. I have not booked it. What other time should I check?";
+        : "Someone just took that time, so I have not booked it. What other time should I check?";
     if (booked.reason === "expired" || booked.reason === "stale") draft.proposal = null;
     return finish(db, session, draft, `${lead}${speech}`, now);
   }
   await maybeNotify(db, session.id, booked.id, proposal, now);
-  return finish(db, session, { ...draft, proposal: null, pending: null }, `${lead}You're booked. Your confirmation is on screen.`, now, {
+  return finish(db, session, { ...draft, proposal: null, pending: null }, `${lead}You're booked. I'll leave the confirmation on the screen.`, now, {
     card: appointmentCard(booked.id, proposal),
     replayed: booked.replayed,
   });
@@ -724,7 +727,7 @@ function appointmentCard(id: string, proposal: ProposalSnapshot): TurnCard {
   return {
     kind: "appointment",
     id,
-    summary: "You're booked. Your confirmation is on screen.",
+    summary: "You're booked.",
     date: proposal.date,
     time: proposal.time,
     doctor: proposal.doctorName,

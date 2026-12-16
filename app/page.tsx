@@ -49,7 +49,7 @@ function browserSpeech(): boolean {
 export default function Home() {
   const micSupported = useSyncExternalStore(subscribe, browserSpeech, () => false);
   const [lines, setLines] = useState<Line[]>([
-    { role: "assistant", content: "Hi, I'm Mira, MediCare's AI receptionist. How can I help?" },
+    { role: "assistant", content: "Hi, I'm Mira, MediCare's AI receptionist. What can I help you with?" },
   ]);
   const [draftText, setDraftText] = useState("");
   const [caption, setCaption] = useState("");

@@ -60,7 +60,7 @@ export const CLINIC = {
 };
 
 export const EMERGENCY_REPLY =
-  "This could be an emergency. Call 911 now. If it is urgent but not an emergency, call the clinic after-hours line at 415-555-0123. I can't diagnose this or turn it into a routine booking.";
+  "If this is an emergency, call 911 now. If it's urgent but not an emergency, call the clinic after-hours line at 415-555-0123. I can't diagnose this, and I won't book it as a regular visit.";
 
 export function doctorById(id: string | null | undefined): DoctorProfile | undefined {
   return DOCTORS.find((doctor) => doctor.id === id);
