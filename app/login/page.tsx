@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Role } from "@/lib/auth/roles";
 
@@ -38,41 +38,8 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState(DEMOS[0].email);
   const [password, setPassword] = useState(DEMOS[0].password);
-  const [error, setError] = useState<string | null>(() => {
-    if (typeof window === "undefined") return null;
-    const reason = new URLSearchParams(window.location.search).get("siwc");
-    if (!reason) return null;
-    return reason === "unavailable"
-      ? "ChatGPT sign-in is not available on this host."
-      : "ChatGPT sign-in did not finish.";
-  });
+  const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  const [chatgpt, setChatgpt] = useState<{ available: boolean; reason?: string } | null>(null);
-
-  useEffect(() => {
-    void fetch("/api/siwc/status")
-      .then((response) => response.json())
-      .then((data: { available?: boolean; reason?: string }) => setChatgpt({ available: Boolean(data.available), reason: data.reason }))
-      .catch(() => setChatgpt({ available: false }));
-  }, []);
-
-  async function continueWithChatgpt() {
-    setPending(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/siwc/start", { method: "POST" });
-      const data = await response.json();
-      if (!response.ok || !data.url) {
-        setError(data.reason || "ChatGPT sign-in is not available on this host.");
-        setPending(false);
-        return;
-      }
-      window.location.assign(data.url);
-    } catch {
-      setError("ChatGPT sign-in did not start.");
-      setPending(false);
-    }
-  }
 
   async function submit(nextEmail = email, nextPassword = password) {
     setPending(true);
@@ -147,24 +114,6 @@ export default function LoginPage() {
             {pending ? "Signing in" : "Sign in"}
           </button>
         </form>
-
-        <section className="mt-6 rounded-xl border border-stone-200 bg-white p-5">
-          <h2 className="font-medium">ChatGPT</h2>
-          {chatgpt?.available ? (
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() => void continueWithChatgpt()}
-              className="mt-3 w-full rounded-lg bg-teal-800 px-4 py-2 font-medium text-white disabled:opacity-50"
-            >
-              Continue with ChatGPT
-            </button>
-          ) : (
-            <p className="mt-2 text-sm text-stone-600">
-              {chatgpt?.reason || "Checking whether ChatGPT sign-in can run here."} Demo clinic accounts below still work. Voice, speech, and embeddings stay on the clinic setup and never use a ChatGPT plan token.
-            </p>
-          )}
-        </section>
 
         <div className="mt-6 space-y-2">
           <p className="text-sm font-medium text-stone-700">Demo accounts</p>
