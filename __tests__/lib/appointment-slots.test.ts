@@ -86,10 +86,11 @@ describe("parseRelativeDate", () => {
 });
 
 describe("normalizeTime", () => {
-  it("should normalize time words to concrete times", () => {
-    expect(normalizeTime("morning")).toBe("09:00");
-    expect(normalizeTime("afternoon")).toBe("14:00");
-    expect(normalizeTime("evening")).toBe("17:00");
+  it("does not turn a time of day into a clock time", () => {
+    expect(normalizeTime("morning")).toBeNull();
+    expect(normalizeTime("afternoon")).toBeNull();
+    expect(normalizeTime("evening")).toBeNull();
+    expect(normalizeTime("noon")).toBe("12:00");
   });
 
   it("should parse 12-hour format with am/pm", () => {
@@ -357,7 +358,7 @@ describe("missing field handling", () => {
 
   it("should handle edge cases in time parsing", () => {
     expect(normalizeTime("")).toBeNull();
-    expect(normalizeTime("MORNING")).toBe("09:00"); // Case insensitive
+    expect(normalizeTime("MORNING")).toBeNull();
   });
 });
 

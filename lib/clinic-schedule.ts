@@ -7,7 +7,12 @@
  * on the timezone of the machine running the code.
  */
 
-export const CLINIC_TIMEZONE = process.env.CLINIC_TIMEZONE || "America/Los_Angeles";
+export function getClinicTimezone(): string {
+  return process.env.CLINIC_TIMEZONE || "America/Los_Angeles";
+}
+
+/** Default captured at import. Prefer getClinicTimezone() so tests can change it. */
+export const CLINIC_TIMEZONE = getClinicTimezone();
 
 /** Appointment length and spacing, in minutes. */
 export const SLOT_MINUTES = 30;
@@ -84,7 +89,7 @@ export function buildDate(year: number, month: number, day: number): string | nu
 /** Current calendar date and minutes since midnight in the clinic timezone. */
 export function getClinicNow(now: Date): { date: string; minutes: number } {
   const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: CLINIC_TIMEZONE,
+    timeZone: getClinicTimezone(),
     year: "numeric",
     month: "2-digit",
     day: "2-digit",

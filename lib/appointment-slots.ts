@@ -89,8 +89,8 @@ function scheduleSlots(): AppointmentSlot[] {
 /**
  * Parse relative date strings to concrete dates
  */
-export function parseRelativeDate(dateStr: string): string | null {
-  const today = getClinicToday();
+export function parseRelativeDate(dateStr: string, now = getNow()): string | null {
+  const today = getClinicNow(now).date;
   const lowerDate = dateStr.toLowerCase().trim();
   const currentYear = Number(today.slice(0, 4));
 
@@ -176,10 +176,8 @@ export function parseRelativeDate(dateStr: string): string | null {
 export function normalizeTime(timeStr: string): string | null {
   const lowerTime = timeStr.toLowerCase().trim();
 
-  // Handle "morning", "afternoon", "evening", "noon", "midnight"
-  if (/\bmorning\b/.test(lowerTime)) return "09:00";
-  if (/\bafternoon\b/.test(lowerTime)) return "14:00";
-  if (/\bevening\b/.test(lowerTime)) return "17:00";
+  // Dayparts are preferences, not permission to book a specific clock time.
+  if (/\b(morning|afternoon|evening)\b/.test(lowerTime)) return null;
   if (/\bnoon\b/.test(lowerTime)) return "12:00";
   if (/\bmidnight\b/.test(lowerTime)) return "00:00";
 

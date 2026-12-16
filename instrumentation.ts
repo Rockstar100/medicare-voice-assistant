@@ -5,9 +5,9 @@
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
-    // Skip warmup in test environment if no API key is configured
-    if (!process.env.OPENAI_API_KEY && !process.env.GOOGLE_API_KEY) {
-      console.log('Skipping vector store warmup (no API key configured)');
+    const { resolveEmbeddingProvider } = await import("./lib/providers/config");
+    if (!resolveEmbeddingProvider().ok) {
+      console.log("Skipping vector store warmup (embeddings are not configured)");
       return;
     }
 

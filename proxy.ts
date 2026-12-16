@@ -8,7 +8,8 @@ function isPublic(pathname: string): boolean {
     pathname === "/login" ||
     pathname === "/api/auth/login" ||
     pathname === "/api/health" ||
-    pathname === "/api/warmup"
+    pathname === "/api/warmup" ||
+    pathname === "/api/jobs/notifications"
   );
 }
 
@@ -35,7 +36,10 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(new URL("/", request.url));
   }
   if (
-    (pathname === "/admin" || pathname.startsWith("/api/users")) &&
+    (pathname === "/admin" ||
+      pathname === "/people" ||
+      pathname.startsWith("/api/admin") ||
+      pathname.startsWith("/api/users")) &&
     !hasPermission(session.role, "manageUsers")
   ) {
     if (pathname.startsWith("/api/")) {

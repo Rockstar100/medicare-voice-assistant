@@ -9,6 +9,8 @@ describe("LLM Module", () => {
     beforeEach(() => {
       delete process.env.OPENAI_API_KEY;
       delete process.env.GOOGLE_API_KEY;
+      delete process.env.CHAT_PROVIDER;
+      delete process.env.EMBEDDING_PROVIDER;
     });
 
     afterEach(() => {
@@ -16,11 +18,20 @@ describe("LLM Module", () => {
       if (originalGoogle) process.env.GOOGLE_API_KEY = originalGoogle;
     });
 
-    it("should prefer OpenAI if both keys are set", () => {
+    it("does not silently prefer OpenAI when both keys are set", () => {
+      process.env.OPENAI_API_KEY = "test-openai-key";
+      process.env.GOOGLE_API_KEY = "test-google-key";
+
+      expect(() => getAvailableProvider()).toThrow(/CHAT_PROVIDER/);
+    });
+
+    it("uses the explicit chat provider", () => {
+      process.env.CHAT_PROVIDER = "openai";
       process.env.OPENAI_API_KEY = "test-openai-key";
       process.env.GOOGLE_API_KEY = "test-google-key";
 
       expect(getAvailableProvider()).toBe("openai");
+      delete process.env.CHAT_PROVIDER;
     });
 
     it("should use Google if only Google key is set", () => {
@@ -31,7 +42,7 @@ describe("LLM Module", () => {
 
     it("should throw error if no keys are set", () => {
       expect(() => getAvailableProvider()).toThrow(
-        "No LLM API key found. Set OPENAI_API_KEY or GOOGLE_API_KEY"
+        "No chat provider is configured. Set OPENAI_API_KEY or GOOGLE_API_KEY."
       );
     });
   });

@@ -47,8 +47,13 @@ export function AccountBar() {
           </Link>
         )}
         {me.permissions.manageUsers && (
-          <Link href="/admin" className="font-medium text-stone-800 underline">
+          <Link href="/people" className="font-medium text-stone-800 underline">
             People
+          </Link>
+        )}
+        {me.permissions.manageUsers && (
+          <Link href="/admin" className="font-medium text-stone-800 underline">
+            Staff tools
           </Link>
         )}
         <button type="button" onClick={signOut} className="font-medium text-stone-800 underline">

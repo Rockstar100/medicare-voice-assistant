@@ -16,6 +16,8 @@ const MODEL_VARS = [
   "GOOGLE_EMBEDDING_MODEL",
   "OPENAI_MODEL",
   "OPENAI_EMBEDDING_MODEL",
+  "CHAT_PROVIDER",
+  "EMBEDDING_PROVIDER",
 ] as const;
 
 describe("Provider and model selection", () => {
@@ -40,10 +42,10 @@ describe("Provider and model selection", () => {
     expect(getAvailableProvider()).toBe("google");
   });
 
-  it("prefers OpenAI when both keys are set", () => {
+  it("requires an explicit provider when both keys are set", () => {
     process.env.OPENAI_API_KEY = "test-openai-key";
     process.env.GOOGLE_API_KEY = "test-google-key";
-    expect(getAvailableProvider()).toBe("openai");
+    expect(() => getAvailableProvider()).toThrow(/CHAT_PROVIDER/);
   });
 
   it("defaults to the documented Gemini chat, fallback and embedding models", () => {
@@ -82,17 +84,19 @@ describe("Provider and model selection", () => {
     );
   });
 
-  it("builds OpenAI embeddings when an OpenAI key is set", async () => {
+  it("builds OpenAI embeddings when that provider is selected", async () => {
+    process.env.EMBEDDING_PROVIDER = "openai";
     process.env.OPENAI_API_KEY = "test-openai-key";
     process.env.GOOGLE_API_KEY = "test-google-key";
     const { getEmbeddings } = await import("../../lib/rag/vector-store-helpers");
 
     const embeddings = await getEmbeddings();
     expect(embeddings.constructor.name).toBe("OpenAIEmbeddings");
+    delete process.env.EMBEDDING_PROVIDER;
   });
 
   it("throws when no key is available for embeddings", async () => {
     const { getEmbeddings } = await import("../../lib/rag/vector-store-helpers");
-    await expect(getEmbeddings()).rejects.toThrow(/No API key found/);
+    await expect(getEmbeddings()).rejects.toThrow(/No embedding provider is configured/);
   });
 });

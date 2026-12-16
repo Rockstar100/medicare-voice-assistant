@@ -2,17 +2,15 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { POST as login } from "../../app/api/auth/login/route";
 import { GET as me } from "../../app/api/auth/me/route";
-import { POST as book } from "../../app/api/appointment/route";
 import { GET as listBookings } from "../../app/api/bookings/route";
 import { GET as listUsers, PATCH as updateUser } from "../../app/api/users/route";
 import { POST as chat } from "../../app/api/chat/route";
 import { AUTH_COOKIE, createSessionToken } from "../../lib/auth/session";
 import { resetUsers } from "../../lib/auth/users";
-import { resetBookingStore } from "../../lib/booking-store";
-import { setTestClock } from "../../lib/appointment-slots";
+import { DOCTORS } from "../../lib/clinic/catalog";
+import { clearDatabaseForTests, createMemoryDatabase, setDatabaseForTests, type Db } from "../../lib/db/client";
+import { prepareDatabase } from "../../lib/db/migrate";
 import { resetRateLimits } from "../../lib/rate-limit";
-import os from "os";
-import path from "path";
 
 function request(
   url: string,
@@ -44,23 +42,19 @@ function request(
 }
 
 describe("auth and roles", () => {
-  const testDataPath = path.join(
-    os.tmpdir(),
-    `bookings-test-auth-${Date.now()}-${Math.random().toString(36).slice(2)}.json`
-  );
+  let database: Db;
 
-  beforeEach(() => {
-    setTestClock(new Date("2026-12-10T20:00:00Z"));
+  beforeEach(async () => {
     resetRateLimits();
     resetUsers();
-    process.env.BOOKINGS_FILE = testDataPath;
-    resetBookingStore();
+    database = await createMemoryDatabase();
+    setDatabaseForTests(database);
+    await prepareDatabase(database);
   });
 
-  afterEach(() => {
-    setTestClock(null);
-    delete process.env.BOOKINGS_FILE;
-    resetBookingStore();
+  afterEach(async () => {
+    clearDatabaseForTests();
+    await database.close();
     resetUsers();
   });
 
@@ -96,31 +90,34 @@ describe("auth and roles", () => {
   });
 
   it("lets a patient see only their booking and a receptionist see all", async () => {
-    const first = await book(
-      request("http://localhost:3000/api/appointment", "patient", {
-        method: "POST",
-        body: JSON.stringify({
-          date: "2026-12-16",
-          time: "09:30",
-          patientName: "Ava Patel",
-          reason: "Physical",
-        }),
-      })
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    const now = new Date().toISOString();
+    await database.query(
+      `INSERT INTO sessions (id, created_at, last_seen_at, expires_at) VALUES ($1, $2, $2, $2)`,
+      [sessionId, now]
     );
-    expect(first.status).toBe(200);
-
-    const second = await book(
-      request("http://localhost:3000/api/appointment", "receptionist", {
-        method: "POST",
-        body: JSON.stringify({
-          date: "2026-12-16",
-          time: "10:00",
-          patientName: "Walk in",
-          reason: "Cough",
-        }),
-      })
-    );
-    expect(second.status).toBe(200);
+    const base = Date.now();
+    for (const [id, name, owner, time, offset] of [
+      ["22222222-2222-4222-8222-222222222222", "Ava Patel", "usr_patient", "09:30", 0],
+      ["33333333-3333-4333-8333-333333333333", "Walk in", "usr_desk", "10:00", 60],
+    ] as const) {
+      const starts = new Date(base + offset * 60_000).toISOString();
+      const ends = new Date(base + (offset + 30) * 60_000).toISOString();
+      await database.query(
+        `INSERT INTO proposals (
+          id, session_id, revision, draft_revision, doctor_id, visit_type, duration_minutes,
+          local_date, local_time, patient_name, phase, status, expires_at, created_at
+        ) VALUES ($1,$2,1,1,$3,'follow_up',30,'2026-12-16',$4,$5,'ready','booked',$6,$6)`,
+        [id, sessionId, DOCTORS[0].id, time, name, now]
+      );
+      await database.query(
+        `INSERT INTO appointments (
+          id, session_id, proposal_id, doctor_id, patient_name, visit_type,
+          local_date, local_time, starts_at, ends_at, status, idempotency_key, created_at, booked_by
+        ) VALUES ($1,$2,$3,$4,$5,'follow_up','2026-12-16',$6,$7,$8,'booked',$9,$7,$10)`,
+        [`APT-${time}`, sessionId, id, DOCTORS[0].id, name, time, starts, ends, `key-${time}`, owner]
+      );
+    }
 
     const own = await listBookings(request("http://localhost:3000/api/bookings", "patient"));
     const ownBody = await own.json();

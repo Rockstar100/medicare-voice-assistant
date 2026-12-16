@@ -15,6 +15,7 @@ interface Booking {
 export default function DeskPage() {
   const [bookings, setBookings] = useState<Booking[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/bookings")
@@ -24,6 +25,9 @@ export default function DeskPage() {
           setError(data.error || "Could not load bookings");
           setBookings([]);
           return;
+        }
+        if (data.persistence === "not_configured") {
+          setNote("Scheduling storage is not configured, so there is no schedule to show.");
         }
         setBookings(data.bookings);
       })
@@ -39,16 +43,19 @@ export default function DeskPage() {
         <AccountBar />
         <p className="text-sm font-medium text-stone-500">MediCare Clinic</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">Front desk</h1>
-        <p className="mt-2 text-sm text-stone-600">Every appointment on the clinic schedule.</p>
+        <p className="mt-2 text-sm text-stone-600">
+          Every appointment on the clinic schedule. Patients only see the visits they booked.
+        </p>
         {error && (
           <p className="mt-4 text-sm text-red-700" role="alert">
             {error}
           </p>
         )}
+        {note && <p className="mt-4 text-sm text-stone-700">{note}</p>}
         {bookings === null ? (
           <p className="mt-6 text-sm text-stone-600">Loading bookings</p>
         ) : bookings.length === 0 ? (
-          <p className="mt-6 text-sm text-stone-600">No appointments yet.</p>
+          note ? null : <p className="mt-6 text-sm text-stone-600">No appointments yet.</p>
         ) : (
           <ul className="mt-6 divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
             {bookings.map((booking) => (
