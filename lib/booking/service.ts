@@ -794,12 +794,17 @@ async function affirm(
 ): Promise<TurnResult> {
   if (draft.pending?.type === "cancel") {
     const updated = await db.query(
-      `UPDATE appointments SET status = 'cancelled' WHERE id = $1 AND session_id = $2 AND status = 'booked' RETURNING id`,
-      [draft.pending.appointmentId, session.id]
+      `UPDATE appointments SET status = 'cancelled'
+       WHERE id = $1 AND status = 'booked'
+         AND (session_id = $2 OR ($3::text IS NOT NULL AND booked_by = $3))
+       RETURNING id`,
+      [draft.pending.appointmentId, session.id, bookedBy]
     );
+    if (updated.length === 0) {
+      return finish(db, session, draft, `${lead}The visit was not cancelled. It is unchanged.`, now, { userMessage });
+    }
     const cancelledId = String((updated[0] as { id?: string } | undefined)?.id ?? draft.pending.appointmentId);
     draft.pending = null;
-    if (updated.length === 0) return finish(db, session, draft, `${lead}The visit was not cancelled. It is unchanged.`, now, { userMessage });
     return finish(db, session, draft, `${lead}Status: cancelled. Confirmation: ${cancelledId}.`, now, {
       userMessage,
       card: { kind: "appointment", id: cancelledId, summary: "Cancelled", status: "cancelled" },
@@ -832,7 +837,7 @@ async function affirm(
 
   const key = idempotencyKey || `affirm:${session.id}:${proposal.id}:${proposal.revision}`;
   if (draft.pending?.type === "reschedule") {
-    const moved = await commitReschedule(db, session.id, draft, key, now);
+    const moved = await commitReschedule(db, session.id, draft, key, now, bookedBy);
     if (!moved.ok) {
       return finish(db, session, draft, `${lead}The visit was not moved. The original visit is unchanged.`, now, { userMessage });
     }
@@ -879,7 +884,8 @@ async function commitReschedule(
   sessionId: string,
   draft: Draft,
   idempotencyKey: string,
-  now: Date
+  now: Date,
+  bookedBy: string | null
 ): Promise<{ ok: true; id: string; replayed: boolean } | { ok: false }> {
   const proposal = draft.proposal;
   const appointmentId = draft.pending?.appointmentId;
@@ -892,8 +898,9 @@ async function commitReschedule(
       if (replay[0]) return { ok: true as const, id: replay[0].id, replayed: true };
       await tx.query(`SELECT doctor_id FROM doctor_locks WHERE doctor_id = $1 FOR UPDATE`, [proposal.doctorId]);
       const current = await tx.query<{ id: string; doctor_id: string }>(
-        `SELECT id, doctor_id FROM appointments WHERE id = $1 AND session_id = $2 AND status = 'booked' FOR UPDATE`,
-        [appointmentId, sessionId]
+        `SELECT id, doctor_id FROM appointments WHERE id = $1 AND status = 'booked'
+           AND (session_id = $2 OR ($3::text IS NOT NULL AND booked_by = $3)) FOR UPDATE`,
+        [appointmentId, sessionId, bookedBy]
       );
       if (!current[0]) return { ok: false as const };
       if (current[0].doctor_id !== proposal.doctorId) {

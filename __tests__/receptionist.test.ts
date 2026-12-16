@@ -104,6 +104,27 @@ describe("receptionist booking and voice", () => {
     expect(await bookedCount()).toBe(1);
   });
 
+  it("cancels a visit booked in an earlier conversation on the same account", async () => {
+    const offered = await say(
+      "I need a follow-up with Dr. Chen on Friday at 2:00 pm. My name is Sam Patel.",
+      undefined,
+      null,
+      NOW,
+      "usr_patient"
+    );
+    const booked = await say("yes", offered.sessionId, null, NOW, "usr_patient");
+    const asked = await say(`cancel my appointment ${booked.card?.id}`, undefined, null, NOW, "usr_patient");
+    expect(asked.sessionId).not.toBe(booked.sessionId);
+    expect(asked.response).toMatch(/confirm/i);
+    expect(asked.draft.pending).toMatchObject({ type: "cancel", appointmentId: booked.card?.id });
+
+    const cancelled = await say("yes", asked.sessionId, null, NOW, "usr_patient");
+    expect(cancelled.response).toMatch(/cancelled/i);
+    expect(cancelled.card?.status).toBe("cancelled");
+    const row = await db.query<{ status: string }>(`SELECT status FROM appointments WHERE id = $1`, [booked.card!.id]);
+    expect(row[0]?.status).toBe("cancelled");
+  });
+
   it("answers who Mira is without starting a booking", async () => {
     const turn = await say("are u ai");
     expect(turn.draft.date).toBeNull();
