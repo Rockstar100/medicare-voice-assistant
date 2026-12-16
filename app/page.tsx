@@ -1,697 +1,477 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
-import { Mic, MicOff, Phone, Volume2, VolumeX } from "lucide-react";
-import { createSpeaker, describeMicError, type Speaker } from "@/lib/speech";
+import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Mic, MicOff, PhoneOff, Square, Volume2, VolumeX } from "lucide-react";
+import { describeMicError, createSpeaker, type Speaker } from "@/lib/speech";
+import { createRecognitionBinding, type RecognitionLike } from "@/lib/voice/recognition";
+import { createTurnQueue } from "@/lib/voice/turn-queue";
+import { interruptPlayback, mayPlay, type Playback } from "@/lib/voice/playback";
+import { commentaryEvent, handleLiveEvent } from "@/lib/voice/live-events";
 
-interface Message {
+interface Card {
+  kind: string;
+  id: string;
+  summary: string;
+  date?: string;
+  time?: string;
+  doctor?: string;
+  patientName?: string;
+  visitType?: string;
+  status: string;
+}
+
+interface Line {
   role: "user" | "assistant";
   content: string;
-  sources?: string[];
-  /** Set on the assistant message that confirmed a booking; shown inline under it. */
-  appointment?: AppointmentData;
-  timestamp: Date;
+  sources?: { sourceId: string; excerpt: string }[];
+  card?: Card | null;
 }
 
-interface AppointmentData {
-  patientName: string;
-  date: string;
-  time: string;
-  reason: string;
-  bookingId: string;
+interface Health {
+  chat?: { label?: string; status?: string; message?: string };
+  voice?: { provider?: string; label?: string; naturalVoice?: boolean; message?: string };
+  booking?: { status?: string };
+  siwc?: { reason?: string; planText?: string };
+  costEstimate?: string;
+  demo?: boolean;
 }
 
-interface ActionTaken {
-  type: "appointment" | "transfer";
-  data: Record<string, string>;
-}
-
-interface SpeechRecognitionEvent {
-  results: SpeechRecognitionResultList;
-  resultIndex: number;
-}
-
-interface SpeechRecognitionErrorEvent {
-  error: string;
-}
-
-interface SpeechRecognition extends EventTarget {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  start: () => void;
-  stop: () => void;
-  onresult: ((event: SpeechRecognitionEvent) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEvent) => void) | null;
-  onend: (() => void) | null;
-}
-
-function subscribeNever() {
+function subscribe() {
   return () => {};
 }
 
-function hasSpeechRecognition(): boolean {
-  const w = window as Window & {
-    SpeechRecognition?: unknown;
-    webkitSpeechRecognition?: unknown;
-  };
+function browserSpeech(): boolean {
+  const w = window as Window & { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
 }
 
 export default function Home() {
-  const [isListening, setIsListening] = useState(false);
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [voiceRepliesOn, setVoiceRepliesOn] = useState(true);
-  const [typedText, setTypedText] = useState("");
-  // Firefox and some other browsers have no speech recognition; the server render assumes it exists.
-  const micSupported = useSyncExternalStore(subscribeNever, hasSpeechRecognition, () => true);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [currentTranscript, setCurrentTranscript] = useState("");
+  const micSupported = useSyncExternalStore(subscribe, browserSpeech, () => false);
+  const [lines, setLines] = useState<Line[]>([
+    { role: "assistant", content: "Hi, I'm Mira, MediCare's AI receptionist. How can I help?" },
+  ]);
+  const [draftText, setDraftText] = useState("");
+  const [caption, setCaption] = useState("");
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [task, setTask] = useState<string | null>(null);
+  const [connection, setConnection] = useState("Not started");
   const [error, setError] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [isTransferring, setIsTransferring] = useState(false);
-  const [apiKeyStatus, setApiKeyStatus] = useState<{
-    hasKey: boolean;
-    provider?: string;
-  } | null>(null);
-
-  const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const [health, setHealth] = useState<Health | null>(null);
+  const [card, setCard] = useState<Card | null>(null);
+  const [name, setName] = useState("");
+  const [date, setDate] = useState("");
+  const [time, setTime] = useState("");
   const speakerRef = useRef<Speaker | null>(null);
-  const isListeningRef = useRef(isListening);
-  const isProcessingRef = useRef(false);
-  const messagesRef = useRef<Message[]>([]);
-  const voiceRepliesRef = useRef(true);
-  const isSpeakingRef = useRef(false);
-  // Handlers live in refs so the one-time speech setup below never has to re-run.
-  const handleUserSpeechRef = useRef<(transcript: string) => void>(() => {});
-  const conversationRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    isListeningRef.current = isListening;
-  }, [isListening]);
-
-  useEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
-
-  useEffect(() => {
-    voiceRepliesRef.current = voiceRepliesOn;
-  }, [voiceRepliesOn]);
-
-  useEffect(() => {
-    isSpeakingRef.current = isSpeaking;
-  }, [isSpeaking]);
+  const playbackRef = useRef<Playback>({ generation: 0, cancel: () => undefined });
+  const queueRef = useRef(createTurnQueue());
+  const bindingRef = useRef(createRecognitionBinding(() => createBrowserRecognition()));
+  const listeningRef = useRef(false);
+  const handlersRef = useRef<(text: string) => void>(() => {});
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const liveRef = useRef<{ close: () => void } | null>(null);
 
   useEffect(() => {
     fetch("/api/health")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.hasApiKey) {
-          setApiKeyStatus({ hasKey: true, provider: data.provider });
-        } else {
-          setApiKeyStatus({ hasKey: false });
-          setError("The assistant is not configured right now. Please try again later.");
-        }
+      .then((response) => response.json())
+      .then((data: Health) => {
+        setHealth(data);
+        setConnection(data.voice?.naturalVoice ? "Natural voice available" : "Browser speech fallback");
       })
-      .catch(() => {
-        setError("Failed to check API configuration");
-      });
+      .catch(() => setError("The assistant status could not be loaded."));
   }, []);
 
-  const stopSpeaking = useCallback(() => {
-    speakerRef.current?.cancel();
-    setIsSpeaking(false);
-  }, []);
-
-  const speakText = useCallback((text: string) => {
-    const speaker = speakerRef.current;
-    if (!speaker || !speaker.isSupported()) {
-      setError("Spoken replies are not available in this browser. You can still read the answers.");
-      return;
-    }
-    speaker.speak(text, {
-      onStart: () => setIsSpeaking(true),
-      onEnd: () => setIsSpeaking(false),
-      onError: (reason) => {
-        setIsSpeaking(false);
-        if (reason === "not-allowed") {
-          setError("Your browser blocked spoken replies. Click the Replay button on a reply to hear it.");
-        } else {
-          console.error("Speech synthesis error:", reason);
-        }
-      },
-    });
-  }, []);
-
-  const toggleVoiceReplies = useCallback(() => {
-    setVoiceRepliesOn((on) => {
-      if (on) {
-        speakerRef.current?.cancel();
-        setIsSpeaking(false);
-      }
-      return !on;
-    });
-  }, []);
-
-  const startListening = useCallback(() => {
-    if (!recognitionRef.current) {
-      setError("Voice input is not available in this browser. Please type your question below.");
-      return;
-    }
-
-    if (isSpeakingRef.current) {
-      stopSpeaking();
-    }
-
-    try {
-      recognitionRef.current.start();
-      setIsListening(true);
-      setError(null);
-    } catch (error) {
-      console.error("Error starting recognition:", error);
-      setError("Could not start voice input. Please try again, or type your question below.");
-    }
-  }, [stopSpeaking]);
-
-  const stopListening = useCallback(() => {
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-    }
-    setIsListening(false);
-    setCurrentTranscript("");
-  }, []);
-
-  const handleUserSpeech = useCallback(
-    async (transcript: string) => {
-      if (!transcript.trim() || isProcessingRef.current) return;
-
-      isProcessingRef.current = true;
-      setIsProcessing(true);
-      setCurrentTranscript("");
-      setError(null); // Clear previous errors
-
-      const userMessage: Message = {
-        role: "user",
-        content: transcript,
-        timestamp: new Date(),
-      };
-      const history = messagesRef.current;
-      setMessages((prev) => [...prev, userMessage]);
-
-      try {
-        // Send conversation history (last 10 turns = 20 messages)
-        const conversationHistory = history.slice(-20).map((msg) => ({
-          role: msg.role,
-          content: msg.content,
-        }));
-
-        const response = await fetch("/api/chat", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            message: transcript,
-            conversationHistory,
-          }),
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          // Handle transient vs permanent errors differently
-          if (data.isTransient) {
-            setError(data.error || "The service is temporarily busy. Please try again.");
-          } else {
-            setError(data.error || "Failed to process your request");
-          }
-          return;
-        }
-
-        const action = data.actionTaken as ActionTaken | null | undefined;
-        const assistantMessage: Message = {
-          role: "assistant",
-          content: data.response,
-          sources: data.sources,
-          appointment:
-            action?.type === "appointment"
-              ? (action.data as unknown as AppointmentData)
-              : undefined,
-          timestamp: new Date(),
-        };
-        setMessages((prev) => [...prev, assistantMessage]);
-
-        if (voiceRepliesRef.current) {
-          speakText(data.response);
-        }
-
-        if (action?.type === "transfer") {
-          setIsTransferring(true);
-        }
-      } catch (error) {
-        console.error("Error processing speech:", error);
-        setError("Network error. Please check your connection and try again.");
-      } finally {
-        isProcessingRef.current = false;
-        setIsProcessing(false);
-      }
-    },
-    [speakText]
-  );
-
-  useEffect(() => {
-    handleUserSpeechRef.current = handleUserSpeech;
-  }, [handleUserSpeech]);
-
-  // Keep the newest message (and its booking card) in view inside the chat panel.
-  useEffect(() => {
-    const panel = conversationRef.current;
-    if (panel) panel.scrollTop = panel.scrollHeight;
-  }, [messages, isProcessing, currentTranscript, isTransferring]);
-
-  // One-time speech setup. Nothing in here depends on state, so it never
-  // re-runs and never cancels speech that is in progress.
   useEffect(() => {
     const speaker = createSpeaker();
     speakerRef.current = speaker;
-
-    // Browsers only allow speech after a user gesture, so unlock it on the first one.
+    playbackRef.current.cancel = () => {
+      speaker.cancel();
+      setSpeaking(false);
+    };
     const unlock = () => speaker.prime();
     window.addEventListener("pointerdown", unlock, { once: true });
     window.addEventListener("keydown", unlock, { once: true });
-
-    const SpeechRecognitionConstructor =
-      (window as Window & typeof globalThis & {
-        SpeechRecognition?: new () => SpeechRecognition;
-        webkitSpeechRecognition?: new () => SpeechRecognition;
-      }).SpeechRecognition ||
-      (window as Window & typeof globalThis & {
-        webkitSpeechRecognition?: new () => SpeechRecognition;
-      }).webkitSpeechRecognition;
-
-    let recognition: SpeechRecognition | null = null;
-    if (SpeechRecognitionConstructor) {
-      recognition = new SpeechRecognitionConstructor();
-      recognition.continuous = true;
-      recognition.interimResults = true;
-      recognition.lang = "en-US";
-
-      recognition.onresult = (event: SpeechRecognitionEvent) => {
-        let interimTranscript = "";
-        let finalTranscript = "";
-
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const transcript = event.results[i][0].transcript;
-          if (event.results[i].isFinal) {
-            finalTranscript += transcript + " ";
-          } else {
-            interimTranscript += transcript;
-          }
-        }
-
-        if (finalTranscript) {
-          handleUserSpeechRef.current(finalTranscript.trim());
-        } else {
-          setCurrentTranscript(interimTranscript);
-        }
-      };
-
-      recognition.onerror = (event: SpeechRecognitionErrorEvent) => {
-        const message = describeMicError(event.error);
-        if (message === null) {
-          return;
-        }
-        console.error("Speech recognition error:", event.error);
-        setError(message);
-        // Update the ref now so onend does not restart a recognizer that just failed.
-        isListeningRef.current = false;
-        setIsListening(false);
-      };
-
-      recognition.onend = () => {
-        if (isListeningRef.current) {
-          recognition?.start();
-        }
-      };
-
-      recognitionRef.current = recognition;
-    }
-
     return () => {
       window.removeEventListener("pointerdown", unlock);
       window.removeEventListener("keydown", unlock);
-      recognition?.stop();
+      bindingRef.current.stop();
       speaker.cancel();
+      liveRef.current?.close();
     };
   }, []);
 
-  const submitTyped = useCallback(
-    (event: React.FormEvent) => {
-      event.preventDefault();
-      const text = typedText.trim();
-      if (!text || isProcessingRef.current) return;
-      setTypedText("");
-      handleUserSpeechRef.current(text);
-    },
-    [typedText]
-  );
+  useEffect(() => {
+    panelRef.current?.scrollTo({ top: panelRef.current.scrollHeight });
+  }, [lines, caption, task]);
 
-  const askSample = useCallback((question: string) => {
-    handleUserSpeechRef.current(question);
+  const speak = useCallback((text: string) => {
+    const generation = playbackRef.current.generation;
+    const speaker = speakerRef.current;
+    if (!speaker?.isSupported()) return;
+    speaker.speak(text, {
+      onStart: () => {
+        if (mayPlay(playbackRef.current, generation)) setSpeaking(true);
+      },
+      onEnd: () => {
+        if (mayPlay(playbackRef.current, generation)) setSpeaking(false);
+      },
+      onError: () => setSpeaking(false),
+    });
   }, []);
 
-  const toggleListening = useCallback(() => {
-    if (isListening) {
-      stopListening();
-    } else {
-      startListening();
+  const sendText = useCallback(
+    async (text: string) => {
+      const started = performance.now();
+      setTask("Checking");
+      setLines((current) => [...current, { role: "user", content: text }]);
+      try {
+        const response = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text, channel: health?.voice?.naturalVoice ? "live" : "text" }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          setError(data.error || "Please try again.");
+          return;
+        }
+        const line: Line = { role: "assistant", content: data.response, sources: data.sources, card: data.card };
+        setLines((current) => [...current, line]);
+        if (data.card) setCard(data.card);
+        if (data.draft) {
+          setName(data.draft.patientName || "");
+          setDate(data.draft.date || "");
+          setTime(data.draft.time || "");
+        }
+        speak(data.response);
+        const latency = Math.round(performance.now() - started);
+        void fetch("/api/metrics", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "tool_latency_ms", value: latency }),
+        });
+      } catch {
+        setError("Network error. You can type your question and try again.");
+      } finally {
+        setTask(null);
+      }
+    },
+    [health, speak]
+  );
+
+  useEffect(() => {
+    handlersRef.current = (text: string) => {
+      interruptPlayback(playbackRef.current);
+      setSpeaking(false);
+      const queue = queueRef.current;
+      queue.push(text);
+      void queue.drain(sendText);
+    };
+  }, [sendText]);
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    const text = draftText.trim();
+    if (!text) return;
+    setDraftText("");
+    handlersRef.current(text);
+  };
+
+  const startBrowser = () => {
+    const recognition = bindingRef.current.start({
+      onresult: (event) => {
+        const result = event as { resultIndex: number; results: SpeechRecognitionResultList };
+        let finalText = "";
+        let interim = "";
+        for (let index = result.resultIndex; index < result.results.length; index += 1) {
+          const piece = result.results[index][0].transcript;
+          if (result.results[index].isFinal) finalText += piece;
+          else interim += piece;
+        }
+        if (finalText.trim()) handlersRef.current(finalText.trim());
+        else setCaption(interim);
+      },
+      onerror: (event) => {
+        const code = (event as { error?: string }).error || "error";
+        const message = describeMicError(code);
+        if (message) setError(message);
+        if (code === "not-allowed" || code === "audio-capture") {
+          listeningRef.current = false;
+          setListening(false);
+          setConnection("Microphone unavailable. Type instead.");
+        }
+      },
+      onend: () => {
+        if (listeningRef.current) {
+          try {
+            recognition?.start();
+          } catch {
+            setListening(false);
+          }
+        }
+      },
+    });
+    try {
+      recognition?.start();
+      listeningRef.current = true;
+      setListening(true);
+      setConnection("Browser speech fallback");
+      setError(null);
+    } catch {
+      setError("Voice input did not start. You can type instead.");
     }
-  }, [isListening, startListening, stopListening]);
+  };
+
+  const startCall = async () => {
+    setError(null);
+    if (health?.voice?.naturalVoice && typeof navigator.mediaDevices?.getUserMedia === "function") {
+      setConnection("Connecting natural voice");
+      try {
+        await connectLive({
+          onEvent: (event) => {
+            const handled = handleLiveEvent(event);
+            if (handled.type === "transcript" && handled.final) handlersRef.current(handled.text);
+            if (handled.type === "transcript" && !handled.final) setCaption(handled.text);
+            if (handled.type === "delegate") {
+              void fetch("/api/voice/delegate", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ delegationId: handled.delegationId }),
+              })
+                .then((response) => response.json())
+                .then((data) => {
+                  if (data.event) {
+                    const channel = (liveRef.current as { send?: (event: unknown) => void } | null)?.send;
+                    channel?.(commentaryEvent(handled.delegationId, data.commentary, data.event.event_id));
+                  }
+                  if (data.card) setCard(data.card);
+                });
+            }
+          },
+          hold: (session) => {
+            liveRef.current = session;
+          },
+        });
+        setConnection("Natural voice connected");
+        setListening(true);
+        return;
+      } catch {
+        setConnection("Natural voice unavailable. Browser speech fallback.");
+      }
+    }
+    if (micSupported) startBrowser();
+    else setConnection("Microphone unavailable. Type instead.");
+  };
+
+  const endCall = () => {
+    listeningRef.current = false;
+    bindingRef.current.stop();
+    bindingRef.current = createRecognitionBinding(() => createBrowserRecognition());
+    liveRef.current?.close();
+    liveRef.current = null;
+    interruptPlayback(playbackRef.current);
+    setListening(false);
+    setSpeaking(false);
+    setCaption("");
+    setConnection("Call ended");
+  };
+
+  const saveDraft = async (event: FormEvent) => {
+    event.preventDefault();
+    await fetch("/api/booking/draft", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ patientName: name, date, time }),
+    });
+    setCard(null);
+  };
 
   return (
-    <main className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4 md:p-8">
-      <div className="max-w-4xl mx-auto">
-        {/* Header */}
-        <div className="text-center mb-8">
-          <div className="flex items-center justify-center gap-3 mb-4">
-            <Phone className="w-10 h-10 text-indigo-600" />
-            <h1 className="text-4xl font-bold text-gray-900">
-              MediCare Voice Assistant
-            </h1>
+    <main className="min-h-full bg-stone-50 text-stone-900">
+      <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6">
+        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-950">
+          Fictional clinic demo. Not for real patients. This product is not HIPAA compliant.
+        </p>
+        <header className="mt-4 flex items-end justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-semibold">MediCare reception</h1>
+            <p className="text-sm text-stone-600">Mira, the clinic&apos;s AI receptionist</p>
           </div>
-          <p className="text-gray-600 text-lg">
-            Healthcare receptionist you can talk to or type to.
+          <p className="text-right text-sm" aria-live="polite">
+            {connection}
+            {task ? ` · ${task}` : ""}
+            {speaking ? " · Speaking" : ""}
           </p>
+        </header>
+        <dl className="mt-3 grid gap-1 text-xs text-stone-600 sm:grid-cols-2">
+          <div>Chat: {health?.chat?.label || health?.chat?.message || "Checking"}</div>
+          <div>Voice: {health?.voice?.label || "Checking"}{health?.voice?.naturalVoice ? "" : " · fallback"}</div>
+          <div>Booking storage: {health?.booking?.status === "not_configured" ? "Not configured" : "Configured, not verified"}</div>
+          <div>{health?.costEstimate}</div>
+        </dl>
+        {health?.siwc?.reason && <p className="mt-2 text-xs text-stone-500">{health.siwc.reason}</p>}
+
+        <div ref={panelRef} className="mt-4 flex-1 space-y-3 overflow-y-auto rounded-lg border border-stone-200 bg-white p-4" aria-live="polite">
+          {lines.map((line, index) => (
+            <article key={`${line.role}-${index}`} className={line.role === "user" ? "text-right" : "text-left"}>
+              <p className="text-xs uppercase tracking-wide text-stone-500">{line.role === "user" ? "You" : "Mira"}</p>
+              <p className="whitespace-pre-wrap">{line.content}</p>
+              {line.sources && line.sources.length > 0 && (
+                <ul className="mt-1 text-xs text-stone-500">
+                  {line.sources.map((source, sourceIndex) => (
+                    <li key={`${source.sourceId}-${sourceIndex}`}>{source.sourceId}: {source.excerpt}</li>
+                  ))}
+                </ul>
+              )}
+            </article>
+          ))}
+          {caption && <p className="text-sm text-stone-500">Hearing: {caption}</p>}
+          {speaking && <p className="text-sm text-stone-700">Speaking</p>}
         </div>
 
-        {/* Error Display */}
-        {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-6">
-            <p className="font-semibold">Service Notice</p>
-            <p className="text-sm mt-1">{error}</p>
-          </div>
+        {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
+
+        {card && (
+          <section className="mt-3 rounded-lg border border-stone-200 bg-white p-4" aria-live="polite">
+            <h2 className="font-medium">{card.status === "booked" ? "Booked" : card.kind === "handoff" ? "Callback request" : "Offer"}</h2>
+            <p>{card.summary}</p>
+            {card.patientName && <p>{card.patientName}</p>}
+            {card.date && <p>{card.date} {card.time} {card.doctor}</p>}
+            {card.status === "booked" && (
+              <a className="mt-2 inline-block underline" href={`/api/appointments/${card.id}/calendar`}>
+                Download calendar invitation
+              </a>
+            )}
+          </section>
         )}
 
-        {/* Transfer State */}
-        {isTransferring && (
-          <div className="bg-blue-50 border border-blue-200 text-blue-800 px-6 py-4 rounded-lg mb-6">
-            <h3 className="font-semibold mb-1">🔄 Transferring to Front Desk</h3>
-            <p className="text-sm">Please hold while we connect you to a staff member...</p>
-          </div>
-        )}
+        <form onSubmit={saveDraft} className="mt-3 grid gap-2 sm:grid-cols-4">
+          <label className="text-sm">Name
+            <input className="mt-1 w-full rounded border px-2 py-2" value={name} onChange={(event) => setName(event.target.value)} aria-label="Patient name" />
+          </label>
+          <label className="text-sm">Date
+            <input className="mt-1 w-full rounded border px-2 py-2" value={date} onChange={(event) => setDate(event.target.value)} aria-label="Appointment date" />
+          </label>
+          <label className="text-sm">Time
+            <input className="mt-1 w-full rounded border px-2 py-2" value={time} onChange={(event) => setTime(event.target.value)} aria-label="Appointment time" />
+          </label>
+          <button className="self-end rounded bg-stone-800 px-3 py-2 text-sm text-white" type="submit">Update details</button>
+        </form>
 
-        {/* API Key Status */}
-        {apiKeyStatus?.hasKey && apiKeyStatus.provider && (
-          <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-6">
-            <p className="text-sm">
-              ✓ Connected to {apiKeyStatus.provider === "openai" ? "OpenAI" : "Google Gemini"}
-            </p>
-          </div>
-        )}
+        <form onSubmit={onSubmit} className="mt-3 flex gap-2">
+          <label className="sr-only" htmlFor="typed">Type your message</label>
+          <input
+            id="typed"
+            className="min-h-11 flex-1 rounded-full border border-stone-300 px-4 py-3"
+            value={draftText}
+            onChange={(event) => setDraftText(event.target.value)}
+            placeholder="Type if the microphone is unavailable"
+            maxLength={1000}
+            autoComplete="off"
+          />
+          <button className="rounded-full bg-stone-900 px-5 py-3 text-white disabled:opacity-40" type="submit" disabled={!draftText.trim()}>
+            Send
+          </button>
+        </form>
 
-        {/* Main Interface */}
-        <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
-          {/* Conversation Display */}
-          <div ref={conversationRef} className="h-96 overflow-y-auto p-6 space-y-4 bg-gray-50">
-            {messages.length === 0 ? (
-              <div className="flex items-center justify-center h-full text-gray-400">
-                <div className="text-center">
-                  <Mic className="w-16 h-16 mx-auto mb-4 opacity-50" />
-                  <p className="text-lg">Start a conversation</p>
-                  <p className="text-sm mt-2">
-                    Try asking: &ldquo;What are your clinic hours?&rdquo;
-                  </p>
-                </div>
-              </div>
-            ) : (
-              messages.map((message, index) => (
-                <div
-                  key={index}
-                  className={`flex ${
-                    message.role === "user" ? "justify-end" : "justify-start"
-                  }`}
-                >
-                  <div
-                    className={`max-w-[80%] rounded-2xl px-4 py-3 ${
-                      message.role === "user"
-                        ? "bg-indigo-600 text-white"
-                        : "bg-white border border-gray-200 text-gray-900"
-                    }`}
-                  >
-                    <p className="text-sm mb-1 opacity-70">
-                      {message.role === "user" ? "You" : "MediCare Assistant"}
-                    </p>
-                    <p className="whitespace-pre-wrap">{message.content}</p>
-                    {message.appointment && (
-                      <div
-                        className="mt-3 bg-green-50 border border-green-200 text-green-900 px-4 py-3 rounded-lg"
-                        data-testid="appointment-card"
-                      >
-                        <h3 className="font-semibold mb-2">✅ Appointment Confirmed</h3>
-                        <div className="space-y-1 text-sm">
-                          <p>
-                            <strong>Patient:</strong> {message.appointment.patientName}
-                          </p>
-                          <p>
-                            <strong>Date:</strong>{" "}
-                            {new Date(
-                              message.appointment.date + "T" + message.appointment.time
-                            ).toLocaleDateString("en-US", {
-                              weekday: "long",
-                              year: "numeric",
-                              month: "long",
-                              day: "numeric",
-                            })}
-                          </p>
-                          <p>
-                            <strong>Time:</strong>{" "}
-                            {new Date(
-                              message.appointment.date + "T" + message.appointment.time
-                            ).toLocaleTimeString("en-US", {
-                              hour: "numeric",
-                              minute: "2-digit",
-                              hour12: true,
-                            })}
-                          </p>
-                          <p>
-                            <strong>Reason:</strong> {message.appointment.reason}
-                          </p>
-                          <p className="pt-2 border-t border-green-300">
-                            <strong>Confirmation Number:</strong>{" "}
-                            <span className="font-mono text-base">
-                              {message.appointment.bookingId}
-                            </span>
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                    {message.role === "assistant" && (
-                      <button
-                        type="button"
-                        onClick={() => speakText(message.content)}
-                        aria-label="Replay this reply"
-                        title={
-                          voiceRepliesOn
-                            ? "Listen to this reply again"
-                            : "Listen to this reply (plays even though voice replies are off)"
-                        }
-                        className="mt-2 inline-flex items-center gap-1 text-xs text-indigo-700 hover:text-indigo-900"
-                      >
-                        <Volume2 className="w-4 h-4" />
-                        Replay
-                      </button>
-                    )}
-                    {message.sources && message.sources.length > 0 && (
-                      <div className="mt-2 pt-2 border-t border-gray-200">
-                        <p className="text-xs text-gray-500 mb-1">Sources:</p>
-                        <div className="flex flex-wrap gap-1">
-                          {message.sources.map((source, idx) => (
-                            <span
-                              key={idx}
-                              className="text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded"
-                            >
-                              {source}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
-
-            {/* Current transcript (interim) */}
-            {currentTranscript && (
-              <div className="flex justify-end">
-                <div className="max-w-[80%] rounded-2xl px-4 py-3 bg-indigo-200 text-indigo-900 opacity-70">
-                  <p className="text-sm mb-1">You (speaking...)</p>
-                  <p className="whitespace-pre-wrap">{currentTranscript}</p>
-                </div>
-              </div>
-            )}
-
-            {/* Processing indicator */}
-            {isProcessing && (
-              <div className="flex justify-start">
-                <div className="bg-white border border-gray-200 rounded-2xl px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <div className="flex gap-1">
-                      <div className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce"></div>
-                      <div
-                        className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce"
-                        style={{ animationDelay: "0.1s" }}
-                      ></div>
-                      <div
-                        className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce"
-                        style={{ animationDelay: "0.2s" }}
-                      ></div>
-                    </div>
-                    <span className="text-sm text-gray-600">Thinking...</span>
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Controls */}
-          <div className="bg-white border-t border-gray-200 p-6">
-            <form onSubmit={submitTyped} className="flex gap-2 mb-6">
-              <input
-                type="text"
-                value={typedText}
-                onChange={(event) => setTypedText(event.target.value)}
-                placeholder="Type your question here"
-                aria-label="Type your question"
-                maxLength={1000}
-                autoComplete="off"
-                disabled={isProcessing}
-                className="flex-1 rounded-full border border-gray-300 px-5 py-3 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-gray-100"
-              />
-              <button
-                type="submit"
-                disabled={isProcessing || !typedText.trim()}
-                className="rounded-full bg-indigo-600 px-6 py-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Send
-              </button>
-            </form>
-            <div className="flex items-center justify-center gap-4">
-              {/* Mic Button */}
-              {micSupported && (
-              <button
-                onClick={toggleListening}
-                aria-label={isListening ? "Stop listening" : "Start listening"}
-                disabled={isProcessing || !apiKeyStatus?.hasKey}
-                className={`w-20 h-20 rounded-full flex items-center justify-center transition-all transform hover:scale-110 disabled:opacity-50 disabled:cursor-not-allowed ${
-                  isListening
-                    ? "bg-red-500 hover:bg-red-600 shadow-lg shadow-red-500/50 animate-pulse"
-                    : "bg-indigo-600 hover:bg-indigo-700 shadow-lg shadow-indigo-500/50"
-                }`}
-              >
-                {isListening ? (
-                  <MicOff className="w-10 h-10 text-white" />
-                ) : (
-                  <Mic className="w-10 h-10 text-white" />
-                )}
-              </button>
-              )}
-
-              {/* Spoken replies on/off */}
-              <button
-                type="button"
-                onClick={toggleVoiceReplies}
-                aria-pressed={voiceRepliesOn}
-                aria-label={voiceRepliesOn ? "Turn spoken replies off" : "Turn spoken replies on"}
-                className={`flex items-center gap-2 px-4 py-2 rounded-full border text-sm font-medium transition-colors ${
-                  voiceRepliesOn
-                    ? "bg-indigo-50 border-indigo-300 text-indigo-700 hover:bg-indigo-100"
-                    : "bg-gray-100 border-gray-300 text-gray-600 hover:bg-gray-200"
-                }`}
-              >
-                {voiceRepliesOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
-                Voice replies: {voiceRepliesOn ? "On" : "Off"}
-              </button>
-
-              {/* Stop Speaking Button */}
-              {isSpeaking && (
-                <button
-                  onClick={stopSpeaking}
-                  aria-label="Stop speaking"
-                  className="w-16 h-16 rounded-full bg-orange-500 hover:bg-orange-600 flex items-center justify-center transition-all shadow-lg"
-                >
-                  <VolumeX className="w-8 h-8 text-white" />
-                </button>
-              )}
-            </div>
-
-            <div className="text-center mt-4">
-              <p className="text-sm text-gray-600">
-                {isListening ? (
-                  <span className="text-red-600 font-semibold">
-                    Listening... Click to stop
-                  </span>
-                ) : isSpeaking ? (
-                  <span className="text-orange-600 font-semibold">
-                    Speaking... You can interrupt anytime
-                  </span>
-                ) : micSupported ? (
-                  "Type a question above, or click the microphone to speak"
-                ) : (
-                  "Voice input is not supported in this browser. Type your question above."
-                )}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Info Cards */}
-        <div className="grid md:grid-cols-3 gap-4 mt-8">
-          <div className="bg-white rounded-lg shadow p-4">
-            <h3 className="font-semibold text-gray-900 mb-2">
-              Sample Questions
-            </h3>
-            <ul className="text-sm text-gray-600 space-y-1">
-              {[
-                "What are your clinic hours?",
-                "Do you accept insurance?",
-                "I need to book an appointment",
-              ].map((question) => (
-                <li key={question}>
-                  <button
-                    type="button"
-                    onClick={() => askSample(question)}
-                    disabled={isProcessing}
-                    className="text-left text-indigo-700 hover:underline disabled:opacity-50"
-                  >
-                    {question}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div className="bg-white rounded-lg shadow p-4">
-            <h3 className="font-semibold text-gray-900 mb-2">
-              Features
-            </h3>
-            <ul className="text-sm text-gray-600 space-y-1">
-              <li>Speak or type your questions</li>
-              <li>RAG-powered responses</li>
-              <li>Interrupt anytime (barge-in)</li>
-            </ul>
-          </div>
-          <div className="bg-white rounded-lg shadow p-4">
-            <h3 className="font-semibold text-gray-900 mb-2">
-              Capabilities
-            </h3>
-            <ul className="text-sm text-gray-600 space-y-1">
-              <li>Answer clinic FAQs</li>
-              <li>Book appointments</li>
-              <li>Transfer to human staff</li>
-            </ul>
-          </div>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <button type="button" className="min-h-11 rounded-full bg-teal-800 px-4 text-white" onClick={startCall} aria-label="Start conversation">
+            <Mic className="mr-2 inline h-4 w-4" aria-hidden /> Start
+          </button>
+          <button type="button" className="min-h-11 rounded-full border px-4" onClick={() => {
+            setMuted((value) => {
+              const next = !value;
+              const tracks = (liveRef.current as { tracks?: MediaStreamTrack[] } | null)?.tracks;
+              tracks?.forEach((track) => { track.enabled = !next; });
+              if (next) {
+                listeningRef.current = false;
+                bindingRef.current.stop();
+                setListening(false);
+              }
+              return next;
+            });
+          }} aria-pressed={muted} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>
+            {muted ? <MicOff className="inline h-4 w-4" aria-hidden /> : <Mic className="inline h-4 w-4" aria-hidden />} Mute
+          </button>
+          <button type="button" className="min-h-11 rounded-full border px-4" onClick={() => interruptPlayback(playbackRef.current)} aria-label="Stop speaking">
+            <Square className="inline h-4 w-4" aria-hidden /> Stop speaking
+          </button>
+          <button type="button" className="min-h-11 rounded-full border px-4" onClick={endCall} aria-label="End call">
+            <PhoneOff className="inline h-4 w-4" aria-hidden /> End
+          </button>
+          <span className="text-sm text-stone-600">{listening ? "Listening" : "Not listening"} {speaking ? <Volume2 className="inline h-4 w-4" aria-hidden /> : <VolumeX className="inline h-4 w-4" aria-hidden />}</span>
         </div>
       </div>
     </main>
   );
+}
+
+function createBrowserRecognition(): RecognitionLike {
+  const w = window as Window & {
+    SpeechRecognition?: new () => RecognitionLike & { continuous: boolean; interimResults: boolean; lang: string };
+    webkitSpeechRecognition?: new () => RecognitionLike & { continuous: boolean; interimResults: boolean; lang: string };
+  };
+  const Ctor = w.SpeechRecognition || w.webkitSpeechRecognition;
+  if (!Ctor) {
+    return { start() {}, stop() {}, onresult: null, onerror: null, onend: null };
+  }
+  const recognition = new Ctor();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = "en-US";
+  return recognition;
+}
+
+async function connectLive(options: {
+  onEvent: (event: unknown) => void;
+  hold: (session: { close: () => void; send: (event: unknown) => void; tracks: MediaStreamTrack[] }) => void;
+}) {
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const pc = new RTCPeerConnection();
+  const channel = pc.createDataChannel("oai-events");
+  stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+  const audio = new Audio();
+  audio.autoplay = true;
+  pc.ontrack = (event) => {
+    audio.srcObject = event.streams[0];
+    void audio.play().catch(() => undefined);
+  };
+  channel.onmessage = (event) => {
+    try {
+      options.onEvent(JSON.parse(event.data));
+    } catch {
+      options.onEvent(null);
+    }
+  };
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await new Promise<void>((resolve) => {
+    if (pc.iceGatheringState === "complete") resolve();
+    else pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") resolve();
+    });
+  });
+  const response = await fetch("/api/voice/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sdp: pc.localDescription?.sdp }),
+  });
+  const data = await response.json();
+  if (!response.ok || typeof data.sdp !== "string") {
+    stream.getTracks().forEach((track) => track.stop());
+    pc.close();
+    throw new Error(data.error || "Live session failed");
+  }
+  await pc.setRemoteDescription({ type: "answer", sdp: data.sdp });
+  options.hold({
+    tracks: stream.getTracks(),
+    send: (event) => channel.readyState === "open" && channel.send(JSON.stringify(event)),
+    close: () => {
+      stream.getTracks().forEach((track) => track.stop());
+      channel.close();
+      pc.close();
+      audio.srcObject = null;
+    },
+  });
 }

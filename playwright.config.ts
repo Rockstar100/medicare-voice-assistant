@@ -32,5 +32,9 @@ export default defineConfig({
     url: `http://localhost:${port}`,
     reuseExistingServer: !process.env.CI,
     timeout: 120 * 1000,
+    env: {
+      ...process.env,
+      DATABASE_URL: process.env.DATABASE_URL || "pglite:./data/e2e",
+    },
   },
 });

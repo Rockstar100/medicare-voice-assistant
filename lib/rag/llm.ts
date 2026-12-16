@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
+import { resolveChatProvider } from "../providers/config";
 import {
   getGoogleFallbackModel,
   getGoogleModel,
@@ -32,12 +33,9 @@ export interface Message {
 }
 
 export function getAvailableProvider(): LLMProvider {
-  if (process.env.OPENAI_API_KEY) {
-    return "openai";
-  } else if (process.env.GOOGLE_API_KEY) {
-    return "google";
-  }
-  throw new Error("No LLM API key found. Set OPENAI_API_KEY or GOOGLE_API_KEY");
+  const resolved = resolveChatProvider(process.env);
+  if (!resolved.ok) throw new Error(resolved.message);
+  return resolved.provider;
 }
 
 async function sleep(ms: number): Promise<void> {

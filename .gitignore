@@ -43,5 +43,5 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# booking data
-/data/bookings.json
+# booking data and local embedded databases
+/data/

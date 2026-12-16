@@ -1,0 +1,29 @@
+# Deployment and rollback
+
+This app is a fictional San Francisco clinic demo. It is not for real patients and it is not a HIPAA claim.
+
+## Required before a real conversation
+
+- `DATABASE_URL` for any confirmed booking. Use a Postgres instance you already operate, or `pglite:./data/clinic` for a local file. This project does not create a remote database.
+- `OPENAI_API_KEY` and `VOICE_PROVIDER=live` for GPT-Live. Without them, the page stays on the labeled browser-speech fallback.
+- `CHAT_PROVIDER` when both Gemini and OpenAI keys are present.
+- `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` before the staff page can sign in.
+- Commercial approval before any hosted ChatGPT plan usage. The local adapter stays off unless `CHATGPT_PLAN_USAGE=local` and the host is `127.0.0.1`.
+
+Optional: `GOOGLE_API_KEY`, notification URLs, `CRON_SECRET`, `OPENAI_LIVE_USD_PER_MINUTE`.
+
+## Deploy
+
+Set the variables above in the host, then deploy the Next.js app as usual (`npm run build` and the platform start command). The first booking request runs `db/migrations` once and seeds three fictional doctors. Do not point `DATABASE_URL` at a production clinical database.
+
+Call `POST /api/jobs/notifications` with `Authorization: Bearer $CRON_SECRET` from a scheduler. Notification work is not fired inside the booking request.
+
+## Rollback
+
+Deploy the previous release. The migration only adds tables and a trigger; it does not drop existing application tables from the old file store. To remove this schema from a database you control, drop the tables created in `db/migrations/001_init.sql` after exporting anything you need. Bookings made only in the old JSON file are not in Postgres.
+
+## What was exercised here
+
+Locally tested: booking proposals, overlap prevention, idempotency, PGlite reopen, clinic timezone math, the utterance queue, provider status, the disabled plan adapter, notification `not_configured`, and the text UI when Playwright browsers are installed.
+
+Not live-verified: a real GPT-Live session, speech quality, provider billing, email or SMS delivery, and hosted ChatGPT plan usage. Those stay blocked until the credentials above exist. Mocked session tests are not a listening test.

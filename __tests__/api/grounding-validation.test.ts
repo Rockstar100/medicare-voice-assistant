@@ -160,7 +160,7 @@ describe("isBookingGrounded matches the model's date and time to the user", () =
     ).toBe(false);
   });
 
-  it("uses earlier user turns and period words", () => {
+  it("does not treat morning as permission to book 9:00", () => {
     expect(
       isBookingGrounded("for a checkup", [
         { role: "user", content: "My name is John Smith" },
@@ -170,7 +170,7 @@ describe("isBookingGrounded matches the model's date and time to the user", () =
         date: "2026-12-15",
         time: "09:00",
       })
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("does not let an assistant message supply the time", () => {
