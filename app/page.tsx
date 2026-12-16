@@ -2,7 +2,13 @@
 
 import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 import { Mic, MicOff, Phone, Volume2, VolumeX } from "lucide-react";
-import { createSpeaker, describeMicError, type Speaker } from "@/lib/speech";
+import {
+  createSpeaker,
+  describeMicError,
+  describeSpeechError,
+  speechErrorDisablesVoice,
+  type Speaker,
+} from "@/lib/speech";
 
 interface Message {
   role: "user" | "assistant";
@@ -134,10 +140,11 @@ export default function Home() {
       onEnd: () => setIsSpeaking(false),
       onError: (reason) => {
         setIsSpeaking(false);
-        if (reason === "not-allowed") {
-          setError("Your browser blocked spoken replies. Click the Replay button on a reply to hear it.");
-        } else {
-          console.error("Speech synthesis error:", reason);
+        const message = describeSpeechError(reason);
+        if (!message) return;
+        setError(message);
+        if (speechErrorDisablesVoice(reason)) {
+          setVoiceRepliesOn(false);
         }
       },
     });
@@ -167,8 +174,7 @@ export default function Home() {
       recognitionRef.current.start();
       setIsListening(true);
       setError(null);
-    } catch (error) {
-      console.error("Error starting recognition:", error);
+    } catch {
       setError("Could not start voice input. Please try again, or type your question below.");
     }
   }, [stopSpeaking]);
@@ -321,7 +327,6 @@ export default function Home() {
         if (message === null) {
           return;
         }
-        console.error("Speech recognition error:", event.error);
         setError(message);
         // Update the ref now so onend does not restart a recognizer that just failed.
         isListeningRef.current = false;
