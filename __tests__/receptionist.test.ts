@@ -392,6 +392,13 @@ describe("receptionist booking and voice", () => {
     const price = await say("How much does a sick visit cost?");
     expect(price.response).toMatch(/A sick visit is \$120/);
 
+    const both = searchKnowledge("What should I bring to my first visit and which insurance do you take?");
+    const sourceIds = new Set(both.sources.map((source) => source.sourceId));
+    expect(sourceIds.has("faq")).toBe(true);
+    expect(sourceIds.has("insurance-and-pricing")).toBe(true);
+    expect(both.sources.some((source) => /Blue Cross/i.test(source.excerpt))).toBe(true);
+    expect(both.sources.some((source) => /photo id/i.test(source.excerpt))).toBe(true);
+
     const follow = await say("what about saturday?", hours.sessionId);
     expect(resolveFollowUp("what about saturday?", "hours")).toMatch(/hours/);
     expect(follow.sources.length).toBeGreaterThan(0);

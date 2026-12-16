@@ -494,7 +494,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     if (!found.enough) {
       result = await finish(db, annotated, draft, NOT_ENOUGH, now);
     } else {
-      const notes = found.sources.map((source) => source.excerpt).join("\n");
+      const notes = found.sources.map((source) => `Source ${source.sourceId}:\n${source.excerpt}`).join("\n\n");
       result = await finish(db, annotated, draft, input.complete ? notes : excerptReply(found.sources, query), now, {
         sources: found.sources,
       });
