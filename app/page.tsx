@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
-import { Mic, MicOff, Phone, Volume2, VolumeX } from "lucide-react";
+import { Mic, MicOff, Volume2, VolumeX } from "lucide-react";
 import {
   createSpeaker,
   describeMicError,
@@ -9,22 +9,18 @@ import {
   speechErrorDisablesVoice,
   type Speaker,
 } from "@/lib/speech";
+import { AppointmentCard, type AppointmentData } from "@/app/components/appointment-card";
 
 interface Message {
+  id: string;
   role: "user" | "assistant";
   content: string;
   sources?: string[];
   /** Set on the assistant message that confirmed a booking; shown inline under it. */
   appointment?: AppointmentData;
+  /** True until this user turn is actually sent. */
+  pending?: boolean;
   timestamp: Date;
-}
-
-interface AppointmentData {
-  patientName: string;
-  date: string;
-  time: string;
-  reason: string;
-  bookingId: string;
 }
 
 interface ActionTaken {
@@ -52,6 +48,11 @@ interface SpeechRecognition extends EventTarget {
   onend: (() => void) | null;
 }
 
+interface QueuedTurn {
+  id: string;
+  text: string;
+}
+
 function subscribeNever() {
   return () => {};
 }
@@ -64,6 +65,18 @@ function hasSpeechRecognition(): boolean {
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
 }
 
+function providerLabel(provider?: string): string {
+  if (provider === "openai") return "OpenAI";
+  if (provider === "google") return "Google Gemini";
+  return provider || "the clinic model";
+}
+
+const SAMPLE_QUESTIONS = [
+  "What are your clinic hours?",
+  "Do you accept insurance?",
+  "I need to book an appointment",
+];
+
 export default function Home() {
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -75,6 +88,7 @@ export default function Home() {
   const [currentTranscript, setCurrentTranscript] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [queuedCount, setQueuedCount] = useState(0);
   const [isTransferring, setIsTransferring] = useState(false);
   const [apiKeyStatus, setApiKeyStatus] = useState<{
     hasKey: boolean;
@@ -85,20 +99,24 @@ export default function Home() {
   const speakerRef = useRef<Speaker | null>(null);
   const isListeningRef = useRef(isListening);
   const isProcessingRef = useRef(false);
-  const messagesRef = useRef<Message[]>([]);
+  const historyRef = useRef<Message[]>([]);
+  const queueRef = useRef<QueuedTurn[]>([]);
+  const epochRef = useRef(0);
   const voiceRepliesRef = useRef(true);
   const isSpeakingRef = useRef(false);
   // Handlers live in refs so the one-time speech setup below never has to re-run.
   const handleUserSpeechRef = useRef<(transcript: string) => void>(() => {});
+  const pumpRef = useRef<() => void>(() => {});
   const conversationRef = useRef<HTMLDivElement | null>(null);
+
+  const publishHistory = useCallback((next: Message[]) => {
+    historyRef.current = next;
+    setMessages(next);
+  }, []);
 
   useEffect(() => {
     isListeningRef.current = isListening;
   }, [isListening]);
-
-  useEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
 
   useEffect(() => {
     voiceRepliesRef.current = voiceRepliesOn;
@@ -187,83 +205,111 @@ export default function Home() {
     setCurrentTranscript("");
   }, []);
 
-  const handleUserSpeech = useCallback(
-    async (transcript: string) => {
-      if (!transcript.trim() || isProcessingRef.current) return;
+  const pump = useCallback(async () => {
+    if (isProcessingRef.current) return;
+    const next = queueRef.current.shift();
+    setQueuedCount(queueRef.current.length);
+    if (!next) return;
 
-      isProcessingRef.current = true;
-      setIsProcessing(true);
-      setCurrentTranscript("");
-      setError(null); // Clear previous errors
+    const epoch = epochRef.current;
+    isProcessingRef.current = true;
+    setIsProcessing(true);
+    setError(null);
 
-      const userMessage: Message = {
-        role: "user",
-        content: transcript,
+    const prior = historyRef.current
+      .slice(0, historyRef.current.findIndex((message) => message.id === next.id))
+      .slice(-20)
+      .map((message) => ({ role: message.role, content: message.content }));
+
+    publishHistory(
+      historyRef.current.map((message) =>
+        message.id === next.id ? { ...message, pending: false } : message
+      )
+    );
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: next.text,
+          conversationHistory: prior,
+        }),
+      });
+      const data = await response.json();
+      if (epoch !== epochRef.current) return;
+
+      if (!response.ok) {
+        setError(
+          data.isTransient
+            ? data.error || "The service is temporarily busy. Please try again."
+            : data.error || "Failed to process your request"
+        );
+        return;
+      }
+
+      const action = data.actionTaken as ActionTaken | null | undefined;
+      const assistantMessage: Message = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: data.response,
+        sources: data.sources,
+        appointment:
+          action?.type === "appointment" ? (action.data as unknown as AppointmentData) : undefined,
         timestamp: new Date(),
       };
-      const history = messagesRef.current;
-      setMessages((prev) => [...prev, userMessage]);
+      const index = historyRef.current.findIndex((message) => message.id === next.id);
+      const withReply = [...historyRef.current];
+      withReply.splice(index + 1, 0, assistantMessage);
+      publishHistory(withReply);
 
-      try {
-        // Send conversation history (last 10 turns = 20 messages)
-        const conversationHistory = history.slice(-20).map((msg) => ({
-          role: msg.role,
-          content: msg.content,
-        }));
-
-        const response = await fetch("/api/chat", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            message: transcript,
-            conversationHistory,
-          }),
-        });
-
-        const data = await response.json();
-
-        if (!response.ok) {
-          // Handle transient vs permanent errors differently
-          if (data.isTransient) {
-            setError(data.error || "The service is temporarily busy. Please try again.");
-          } else {
-            setError(data.error || "Failed to process your request");
-          }
-          return;
-        }
-
-        const action = data.actionTaken as ActionTaken | null | undefined;
-        const assistantMessage: Message = {
-          role: "assistant",
-          content: data.response,
-          sources: data.sources,
-          appointment:
-            action?.type === "appointment"
-              ? (action.data as unknown as AppointmentData)
-              : undefined,
-          timestamp: new Date(),
-        };
-        setMessages((prev) => [...prev, assistantMessage]);
-
-        if (voiceRepliesRef.current) {
-          speakText(data.response);
-        }
-
-        if (action?.type === "transfer") {
-          setIsTransferring(true);
-        }
-      } catch (error) {
-        console.error("Error processing speech:", error);
-        setError("Network error. Please check your connection and try again.");
-      } finally {
+      if (voiceRepliesRef.current && queueRef.current.length === 0) {
+        speakText(data.response);
+      }
+      if (action?.type === "transfer") {
+        setIsTransferring(true);
+      }
+    } catch (requestError) {
+      if (epoch !== epochRef.current) return;
+      console.error("Error processing speech:", requestError);
+      setError("Network error. Please check your connection and try again.");
+    } finally {
+      if (epoch === epochRef.current) {
         isProcessingRef.current = false;
         setIsProcessing(false);
+        void pumpRef.current();
       }
-    },
-    [speakText]
-  );
+    }
+  }, [publishHistory, speakText]);
+
+  useEffect(() => {
+    pumpRef.current = () => {
+      void pump();
+    };
+  }, [pump]);
+
+  const handleUserSpeech = useCallback((transcript: string) => {
+    const text = transcript.trim();
+    if (!text) return;
+
+    if (isSpeakingRef.current) {
+      speakerRef.current?.cancel();
+      setIsSpeaking(false);
+    }
+
+    const turn: Message = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: text,
+      pending: true,
+      timestamp: new Date(),
+    };
+    publishHistory([...historyRef.current, turn]);
+    queueRef.current.push({ id: turn.id, text });
+    setQueuedCount(queueRef.current.length);
+    setCurrentTranscript("");
+    void pumpRef.current();
+  }, [publishHistory]);
 
   useEffect(() => {
     handleUserSpeechRef.current = handleUserSpeech;
@@ -273,7 +319,7 @@ export default function Home() {
   useEffect(() => {
     const panel = conversationRef.current;
     if (panel) panel.scrollTop = panel.scrollHeight;
-  }, [messages, isProcessing, currentTranscript, isTransferring]);
+  }, [messages, isProcessing, currentTranscript, isTransferring, queuedCount]);
 
   // One-time speech setup. Nothing in here depends on state, so it never
   // re-runs and never cancels speech that is in progress.
@@ -315,6 +361,11 @@ export default function Home() {
           }
         }
 
+        if ((finalTranscript || interimTranscript) && isSpeakingRef.current) {
+          speakerRef.current?.cancel();
+          setIsSpeaking(false);
+        }
+
         if (finalTranscript) {
           handleUserSpeechRef.current(finalTranscript.trim());
         } else {
@@ -354,7 +405,7 @@ export default function Home() {
     (event: React.FormEvent) => {
       event.preventDefault();
       const text = typedText.trim();
-      if (!text || isProcessingRef.current) return;
+      if (!text) return;
       setTypedText("");
       handleUserSpeechRef.current(text);
     },
@@ -373,122 +424,140 @@ export default function Home() {
     }
   }, [isListening, startListening, stopListening]);
 
+  const endConversation = useCallback(() => {
+    epochRef.current += 1;
+    queueRef.current = [];
+    isProcessingRef.current = false;
+    publishHistory([]);
+    setQueuedCount(0);
+    setIsProcessing(false);
+    setIsTransferring(false);
+    setCurrentTranscript("");
+    setTypedText("");
+    setError(null);
+    stopListening();
+    stopSpeaking();
+  }, [publishHistory, stopListening, stopSpeaking]);
+
+  const statusText = isListening
+    ? "Listening"
+    : isSpeaking
+      ? "Speaking"
+      : isProcessing
+        ? "Checking that"
+        : queuedCount > 0
+          ? "Waiting to send"
+          : "Ready";
+
   return (
-    <main className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 p-4 md:p-8">
-      <div className="max-w-4xl mx-auto">
-        {/* Header */}
-        <div className="text-center mb-8">
-          <div className="flex items-center justify-center gap-3 mb-4">
-            <Phone className="w-10 h-10 text-indigo-600" />
-            <h1 className="text-4xl font-bold text-gray-900">
-              MediCare Voice Assistant
-            </h1>
-          </div>
-          <p className="text-gray-600 text-lg">
-            Healthcare receptionist you can talk to or type to.
+    <main className="min-h-screen bg-[#f4f1ea] px-4 py-6 text-stone-900 md:px-8 md:py-10">
+      <a
+        href="#conversation"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-10 focus:rounded-md focus:bg-white focus:px-3 focus:py-2"
+      >
+        Skip to conversation
+      </a>
+      <div className="mx-auto max-w-3xl">
+        <header className="mb-6">
+          <p className="text-sm font-medium text-stone-500">MediCare Clinic</p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-stone-950 md:text-4xl">
+            MediCare Voice Assistant
+          </h1>
+          <p className="mt-2 max-w-xl text-base text-stone-600">
+            Hi, I&apos;m Mira, MediCare&apos;s AI receptionist. I can help with hours, insurance
+            questions, and appointment requests. I&apos;m not a doctor or a nurse.
           </p>
-        </div>
+        </header>
 
-        {/* Error Display */}
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg mb-6">
-            <p className="font-semibold">Service Notice</p>
-            <p className="text-sm mt-1">{error}</p>
+          <div
+            className="mb-4 flex items-start justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-red-800"
+            role="alert"
+          >
+            <p className="text-sm">{error}</p>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="shrink-0 text-sm font-medium underline"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
-        {/* Transfer State */}
         {isTransferring && (
-          <div className="bg-blue-50 border border-blue-200 text-blue-800 px-6 py-4 rounded-lg mb-6">
-            <h3 className="font-semibold mb-1">🔄 Transferring to Front Desk</h3>
-            <p className="text-sm">Please hold while we connect you to a staff member...</p>
-          </div>
-        )}
-
-        {/* API Key Status */}
-        {apiKeyStatus?.hasKey && apiKeyStatus.provider && (
-          <div className="bg-green-50 border border-green-200 text-green-700 px-4 py-3 rounded-lg mb-6">
-            <p className="text-sm">
-              ✓ Connected to {apiKeyStatus.provider === "openai" ? "OpenAI" : "Google Gemini"}
+          <div className="mb-4 rounded-lg border border-stone-300 bg-white px-4 py-3 text-stone-800">
+            <h2 className="font-semibold">Staff help requested</h2>
+            <p className="mt-1 text-sm">
+              This screen cannot place a live phone transfer. In the clinic, the front desk would
+              follow up. You can keep talking here.
             </p>
+            <button
+              type="button"
+              onClick={() => setIsTransferring(false)}
+              className="mt-2 text-sm font-medium text-stone-700 underline"
+            >
+              Dismiss
+            </button>
           </div>
         )}
 
-        {/* Main Interface */}
-        <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
-          {/* Conversation Display */}
-          <div ref={conversationRef} className="h-96 overflow-y-auto p-6 space-y-4 bg-gray-50">
+        {apiKeyStatus?.hasKey && (
+          <p className="mb-4 text-sm text-stone-600" role="status">
+            Model configured: {providerLabel(apiKeyStatus.provider)}. This screen has not tested
+            that connection.
+          </p>
+        )}
+
+        <section className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
+          <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 px-4 py-3" aria-label="Conversation status">
+            <StatusChip active={isListening} label="Listening" />
+            <StatusChip active={isSpeaking} label="Speaking" live={isSpeaking} />
+            <StatusChip active={isProcessing} label="Checking that" />
+            <span className="ml-auto text-sm text-stone-500">{statusText}</span>
+          </div>
+
+          <div
+            id="conversation"
+            ref={conversationRef}
+            className="h-96 overflow-y-auto space-y-4 bg-stone-50 p-4 md:p-6"
+            role="log"
+            aria-label="Conversation"
+            aria-live="polite"
+            aria-relevant="additions"
+          >
             {messages.length === 0 ? (
-              <div className="flex items-center justify-center h-full text-gray-400">
-                <div className="text-center">
-                  <Mic className="w-16 h-16 mx-auto mb-4 opacity-50" />
-                  <p className="text-lg">Start a conversation</p>
-                  <p className="text-sm mt-2">
-                    Try asking: &ldquo;What are your clinic hours?&rdquo;
+              <div className="flex h-full items-center justify-center text-center text-stone-500">
+                <div>
+                  <p className="text-lg text-stone-800">How can I help?</p>
+                  <p className="mt-2 text-sm">
+                    Type a question, or use the microphone. For a medical emergency, call 911.
                   </p>
                 </div>
               </div>
             ) : (
-              messages.map((message, index) => (
+              messages.map((message) => (
                 <div
-                  key={index}
-                  className={`flex ${
-                    message.role === "user" ? "justify-end" : "justify-start"
-                  }`}
+                  key={message.id}
+                  className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}
                 >
                   <div
                     className={`max-w-[80%] rounded-2xl px-4 py-3 ${
                       message.role === "user"
-                        ? "bg-indigo-600 text-white"
+                        ? "bg-stone-800 text-white"
                         : "bg-white border border-gray-200 text-gray-900"
                     }`}
                   >
-                    <p className="text-sm mb-1 opacity-70">
-                      {message.role === "user" ? "You" : "MediCare Assistant"}
+                    <p className="mb-1 text-sm opacity-70">
+                      {message.role === "user" ? "You" : "Mira"}
+                      {message.pending ? " (waiting to send)" : ""}
                     </p>
                     <p className="whitespace-pre-wrap">{message.content}</p>
                     {message.appointment && (
-                      <div
-                        className="mt-3 bg-green-50 border border-green-200 text-green-900 px-4 py-3 rounded-lg"
-                        data-testid="appointment-card"
-                      >
-                        <h3 className="font-semibold mb-2">✅ Appointment Confirmed</h3>
-                        <div className="space-y-1 text-sm">
-                          <p>
-                            <strong>Patient:</strong> {message.appointment.patientName}
-                          </p>
-                          <p>
-                            <strong>Date:</strong>{" "}
-                            {new Date(
-                              message.appointment.date + "T" + message.appointment.time
-                            ).toLocaleDateString("en-US", {
-                              weekday: "long",
-                              year: "numeric",
-                              month: "long",
-                              day: "numeric",
-                            })}
-                          </p>
-                          <p>
-                            <strong>Time:</strong>{" "}
-                            {new Date(
-                              message.appointment.date + "T" + message.appointment.time
-                            ).toLocaleTimeString("en-US", {
-                              hour: "numeric",
-                              minute: "2-digit",
-                              hour12: true,
-                            })}
-                          </p>
-                          <p>
-                            <strong>Reason:</strong> {message.appointment.reason}
-                          </p>
-                          <p className="pt-2 border-t border-green-300">
-                            <strong>Confirmation Number:</strong>{" "}
-                            <span className="font-mono text-base">
-                              {message.appointment.bookingId}
-                            </span>
-                          </p>
-                        </div>
-                      </div>
+                      <AppointmentCard
+                        appointment={message.appointment}
+                        onRequestChange={(text) => handleUserSpeechRef.current(text)}
+                      />
                     )}
                     {message.role === "assistant" && (
                       <button
@@ -500,20 +569,20 @@ export default function Home() {
                             ? "Listen to this reply again"
                             : "Listen to this reply (plays even though voice replies are off)"
                         }
-                        className="mt-2 inline-flex items-center gap-1 text-xs text-indigo-700 hover:text-indigo-900"
+                        className="mt-2 inline-flex items-center gap-1 text-xs text-stone-700 hover:text-stone-950"
                       >
-                        <Volume2 className="w-4 h-4" />
+                        <Volume2 className="h-4 w-4" aria-hidden="true" />
                         Replay
                       </button>
                     )}
                     {message.sources && message.sources.length > 0 && (
-                      <div className="mt-2 pt-2 border-t border-gray-200">
-                        <p className="text-xs text-gray-500 mb-1">Sources:</p>
+                      <div className="mt-2 border-t border-gray-200 pt-2">
+                        <p className="mb-1 text-xs text-gray-500">Sources:</p>
                         <div className="flex flex-wrap gap-1">
-                          {message.sources.map((source, idx) => (
+                          {message.sources.map((source) => (
                             <span
-                              key={idx}
-                              className="text-xs bg-gray-100 text-gray-700 px-2 py-1 rounded"
+                              key={source}
+                              className="rounded bg-gray-100 px-2 py-1 text-xs text-gray-700"
                             >
                               {source}
                             </span>
@@ -526,42 +595,29 @@ export default function Home() {
               ))
             )}
 
-            {/* Current transcript (interim) */}
             {currentTranscript && (
-              <div className="flex justify-end">
-                <div className="max-w-[80%] rounded-2xl px-4 py-3 bg-indigo-200 text-indigo-900 opacity-70">
-                  <p className="text-sm mb-1">You (speaking...)</p>
+              <div className="flex justify-end" aria-live="polite">
+                <div
+                  className="max-w-[80%] rounded-2xl bg-stone-200 px-4 py-3 text-stone-800"
+                  data-testid="live-caption"
+                >
+                  <p className="mb-1 text-sm">Live caption</p>
                   <p className="whitespace-pre-wrap">{currentTranscript}</p>
                 </div>
               </div>
             )}
 
-            {/* Processing indicator */}
             {isProcessing && (
-              <div className="flex justify-start">
-                <div className="bg-white border border-gray-200 rounded-2xl px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <div className="flex gap-1">
-                      <div className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce"></div>
-                      <div
-                        className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce"
-                        style={{ animationDelay: "0.1s" }}
-                      ></div>
-                      <div
-                        className="w-2 h-2 bg-indigo-600 rounded-full animate-bounce"
-                        style={{ animationDelay: "0.2s" }}
-                      ></div>
-                    </div>
-                    <span className="text-sm text-gray-600">Thinking...</span>
-                  </div>
+              <div className="flex justify-start" role="status">
+                <div className="rounded-2xl border border-gray-200 bg-white px-4 py-3">
+                  <span className="text-sm text-gray-600">Checking that for you.</span>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Controls */}
-          <div className="bg-white border-t border-gray-200 p-6">
-            <form onSubmit={submitTyped} className="flex gap-2 mb-6">
+          <div className="border-t border-stone-200 bg-white p-4 md:p-6">
+            <form onSubmit={submitTyped} className="mb-4 flex flex-col gap-2 sm:flex-row">
               <input
                 type="text"
                 value={typedText}
@@ -570,133 +626,153 @@ export default function Home() {
                 aria-label="Type your question"
                 maxLength={1000}
                 autoComplete="off"
-                disabled={isProcessing}
-                className="flex-1 rounded-full border border-gray-300 px-5 py-3 text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-gray-100"
+                enterKeyHint="send"
+                className="w-full rounded-full border border-stone-300 px-5 py-3 text-stone-900 placeholder-stone-400 focus:outline-none focus:ring-2 focus:ring-stone-500"
               />
               <button
                 type="submit"
-                disabled={isProcessing || !typedText.trim()}
-                className="rounded-full bg-indigo-600 px-6 py-3 font-medium text-white hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={!typedText.trim()}
+                className="rounded-full bg-stone-900 px-6 py-3 font-medium text-white hover:bg-stone-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Send
               </button>
             </form>
-            <div className="flex items-center justify-center gap-4">
-              {/* Mic Button */}
+
+            <div className="flex flex-wrap items-center justify-center gap-3">
               {micSupported && (
-              <button
-                onClick={toggleListening}
-                aria-label={isListening ? "Stop listening" : "Start listening"}
-                disabled={isProcessing || !apiKeyStatus?.hasKey}
-                className={`w-20 h-20 rounded-full flex items-center justify-center transition-all transform hover:scale-110 disabled:opacity-50 disabled:cursor-not-allowed ${
-                  isListening
-                    ? "bg-red-500 hover:bg-red-600 shadow-lg shadow-red-500/50 animate-pulse"
-                    : "bg-indigo-600 hover:bg-indigo-700 shadow-lg shadow-indigo-500/50"
-                }`}
-              >
-                {isListening ? (
-                  <MicOff className="w-10 h-10 text-white" />
-                ) : (
-                  <Mic className="w-10 h-10 text-white" />
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={toggleListening}
+                  aria-label={isListening ? "Stop listening" : "Start listening"}
+                  aria-pressed={isListening}
+                  disabled={!apiKeyStatus?.hasKey}
+                  className={`flex h-16 w-16 items-center justify-center rounded-full text-white shadow-sm disabled:cursor-not-allowed disabled:opacity-50 ${
+                    isListening ? "bg-red-700 motion-safe:animate-pulse" : "bg-stone-900"
+                  }`}
+                >
+                  {isListening ? (
+                    <MicOff className="h-7 w-7" aria-hidden="true" />
+                  ) : (
+                    <Mic className="h-7 w-7" aria-hidden="true" />
+                  )}
+                </button>
               )}
 
-              {/* Spoken replies on/off */}
               <button
                 type="button"
                 onClick={toggleVoiceReplies}
                 aria-pressed={voiceRepliesOn}
                 aria-label={voiceRepliesOn ? "Turn spoken replies off" : "Turn spoken replies on"}
-                className={`flex items-center gap-2 px-4 py-2 rounded-full border text-sm font-medium transition-colors ${
+                className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-medium ${
                   voiceRepliesOn
-                    ? "bg-indigo-50 border-indigo-300 text-indigo-700 hover:bg-indigo-100"
-                    : "bg-gray-100 border-gray-300 text-gray-600 hover:bg-gray-200"
+                    ? "border-stone-300 bg-stone-50 text-stone-800"
+                    : "border-stone-300 bg-stone-200 text-stone-600"
                 }`}
               >
-                {voiceRepliesOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
-                Voice replies: {voiceRepliesOn ? "On" : "Off"}
+                {voiceRepliesOn ? (
+                  <Volume2 className="h-5 w-5" aria-hidden="true" />
+                ) : (
+                  <VolumeX className="h-5 w-5" aria-hidden="true" />
+                )}
+                {voiceRepliesOn ? "Mute" : "Unmute"}
               </button>
 
-              {/* Stop Speaking Button */}
               {isSpeaking && (
                 <button
+                  type="button"
                   onClick={stopSpeaking}
                   aria-label="Stop speaking"
-                  className="w-16 h-16 rounded-full bg-orange-500 hover:bg-orange-600 flex items-center justify-center transition-all shadow-lg"
+                  className="inline-flex items-center gap-2 rounded-full bg-orange-700 px-4 py-2 text-sm font-medium text-white"
                 >
-                  <VolumeX className="w-8 h-8 text-white" />
+                  <VolumeX className="h-5 w-5" aria-hidden="true" />
+                  Stop speaking
                 </button>
               )}
+
+              <button
+                type="button"
+                onClick={endConversation}
+                aria-label="End conversation"
+                className="rounded-full border border-stone-300 px-4 py-2 text-sm font-medium text-stone-700"
+              >
+                End conversation
+              </button>
             </div>
 
-            <div className="text-center mt-4">
-              <p className="text-sm text-gray-600">
-                {isListening ? (
-                  <span className="text-red-600 font-semibold">
-                    Listening... Click to stop
-                  </span>
-                ) : isSpeaking ? (
-                  <span className="text-orange-600 font-semibold">
-                    Speaking... You can interrupt anytime
-                  </span>
-                ) : micSupported ? (
-                  "Type a question above, or click the microphone to speak"
-                ) : (
-                  "Voice input is not supported in this browser. Type your question above."
-                )}
-              </p>
-            </div>
+            <p className="mt-4 text-center text-sm text-stone-600" role="status">
+              {isListening
+                ? "Listening. Click the microphone to stop."
+                : isSpeaking
+                  ? "Speaking. You can interrupt with Stop speaking, or by talking."
+                  : micSupported
+                    ? "Type a question, or click the microphone to speak."
+                    : "Voice input is not supported in this browser. Type your question above."}
+            </p>
           </div>
-        </div>
+        </section>
 
-        {/* Info Cards */}
-        <div className="grid md:grid-cols-3 gap-4 mt-8">
-          <div className="bg-white rounded-lg shadow p-4">
-            <h3 className="font-semibold text-gray-900 mb-2">
-              Sample Questions
-            </h3>
-            <ul className="text-sm text-gray-600 space-y-1">
-              {[
-                "What are your clinic hours?",
-                "Do you accept insurance?",
-                "I need to book an appointment",
-              ].map((question) => (
+        <div className="mt-6 grid gap-4 md:grid-cols-3">
+          <section className="rounded-xl border border-stone-200 bg-white p-4">
+            <h2 className="mb-2 font-semibold text-stone-900">Try asking</h2>
+            <ul className="space-y-2 text-sm">
+              {SAMPLE_QUESTIONS.map((question) => (
                 <li key={question}>
                   <button
                     type="button"
                     onClick={() => askSample(question)}
-                    disabled={isProcessing}
-                    className="text-left text-indigo-700 hover:underline disabled:opacity-50"
+                    className="text-left text-stone-800 underline-offset-2 hover:underline"
                   >
                     {question}
                   </button>
                 </li>
               ))}
             </ul>
-          </div>
-          <div className="bg-white rounded-lg shadow p-4">
-            <h3 className="font-semibold text-gray-900 mb-2">
-              Features
-            </h3>
-            <ul className="text-sm text-gray-600 space-y-1">
-              <li>Speak or type your questions</li>
-              <li>RAG-powered responses</li>
-              <li>Interrupt anytime (barge-in)</li>
+          </section>
+          <section className="rounded-xl border border-stone-200 bg-white p-4">
+            <h2 className="mb-2 font-semibold text-stone-900">During the call</h2>
+            <ul className="space-y-1 text-sm text-stone-600">
+              <li>Speak or type. A message sent while I&apos;m checking is kept and sent next.</li>
+              <li>Mute turns spoken replies off. The transcript stays on screen.</li>
+              <li>Stop speaking cuts off the current reply.</li>
             </ul>
-          </div>
-          <div className="bg-white rounded-lg shadow p-4">
-            <h3 className="font-semibold text-gray-900 mb-2">
-              Capabilities
-            </h3>
-            <ul className="text-sm text-gray-600 space-y-1">
-              <li>Answer clinic FAQs</li>
-              <li>Book appointments</li>
-              <li>Transfer to human staff</li>
+          </section>
+          <section className="rounded-xl border border-stone-200 bg-white p-4">
+            <h2 className="mb-2 font-semibold text-stone-900">Please note</h2>
+            <ul className="space-y-1 text-sm text-stone-600">
+              <li>I only use the clinic&apos;s published information.</li>
+              <li>For a medical emergency, call 911. Don&apos;t wait for this chat.</li>
+              <li>I can request the front desk. I cannot place the phone call myself.</li>
             </ul>
-          </div>
+          </section>
         </div>
       </div>
     </main>
+  );
+}
+
+function StatusChip({
+  active,
+  label,
+  live = false,
+}: {
+  active: boolean;
+  label: string;
+  live?: boolean;
+}) {
+  return (
+    <span
+      className={`rounded-full px-2.5 py-1 text-xs font-medium ${
+        active ? "bg-stone-900 text-white" : "bg-stone-100 text-stone-500"
+      }`}
+    >
+      {live && active && (
+        <span
+          className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-orange-300 motion-safe:animate-pulse"
+          aria-hidden="true"
+        />
+      )}
+      {label}
+      <span className="sr-only">{active ? ", on" : ", off"}</span>
+    </span>
   );
 }

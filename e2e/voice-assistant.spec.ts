@@ -221,7 +221,8 @@ test.describe("MediCare Voice Assistant E2E", () => {
     await page.waitForLoadState("networkidle");
 
     await expect(page.locator("h1")).toContainText("MediCare Voice Assistant");
-    await expect(page.getByText("Connected to Google Gemini")).toBeVisible();
+    await expect(page.getByText("Model configured: Google Gemini")).toBeVisible();
+    await expect(page.getByText(/has not tested that connection/i)).toBeVisible();
 
     const micButton = page.getByRole("button", { name: /listening/i });
     await expect(micButton).toBeVisible();
@@ -318,8 +319,10 @@ test.describe("MediCare Voice Assistant E2E", () => {
     const micButton = page.getByRole("button", { name: /listening/i });
     await micButton.click();
 
-    // Use Playwright's auto-waiting for transfer banner
-    await expect(page.getByText(/Transferring to Front Desk/i)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole("heading", { name: "Staff help requested" })).toBeVisible({
+      timeout: 5000,
+    });
+    await expect(page.getByText(/cannot place a live phone transfer/i)).toBeVisible();
   });
 
   test("should let the user interrupt a spoken reply", async ({
@@ -439,5 +442,73 @@ test.describe("MediCare Voice Assistant E2E", () => {
     await expect(replay).toHaveAttribute("title", /even though voice replies are off/);
     await replay.click();
     await expect.poll(spoken).toBeGreaterThan(afterOff);
+  });
+
+  test("keeps a message typed while an answer is still in progress", async ({ page }) => {
+    let releaseFirst: () => void = () => {};
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let calls = 0;
+    await page.route("**/api/chat", async (route) => {
+      calls += 1;
+      const message = route.request().postDataJSON()?.message || "";
+      if (calls === 1) await firstGate;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          response: `Noted: ${message}`,
+          sources: ["about"],
+          actionTaken: null,
+        }),
+      });
+    });
+
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+    const input = page.getByLabel("Type your question");
+    await input.fill("First question");
+    await input.press("Enter");
+    await expect(page.getByText("Checking that for you.")).toBeVisible();
+    await input.fill("Second question");
+    await input.press("Enter");
+    await expect(page.getByText("waiting to send")).toBeVisible();
+    releaseFirst();
+    await expect(page.getByText("Noted: Second question")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText("Noted: First question")).toBeVisible();
+  });
+
+  test("ends the conversation without disabling typed input", async ({ page }) => {
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+    const input = page.getByLabel("Type your question");
+    await input.fill("What are your clinic hours?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(/Monday through Friday/i).last()).toBeVisible({ timeout: 5000 });
+
+    await page.getByRole("button", { name: "End conversation" }).click();
+    await expect(page.getByText(/Monday through Friday/i)).toHaveCount(0);
+    await expect(input).toBeEnabled();
+
+    await input.fill("What are your clinic hours?");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(/Monday through Friday/i).last()).toBeVisible({ timeout: 5000 });
+  });
+
+  test("sends edited booking details as a follow-up the patient can see", async ({ page }) => {
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+    await page.evaluate(() => {
+      (window as typeof window & { _testTranscript?: string })._testTranscript =
+        "Book appointment for Sarah Johnson on Monday at 2pm for annual physical";
+    });
+    await page.getByRole("button", { name: /listening/i }).click();
+    await expect(page.getByText(/Appointment confirmed/i)).toBeVisible({ timeout: 5000 });
+
+    await page.getByRole("button", { name: "Change these details" }).click();
+    await page.getByLabel("Patient name").fill("Sam Lee");
+    await page.getByRole("button", { name: "Send this change" }).click();
+    await expect(page.getByText(/Patient name: Sam Lee/i)).toBeVisible();
   });
 });
