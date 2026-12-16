@@ -38,13 +38,18 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState(DEMOS[0].email);
   const [password, setPassword] = useState(DEMOS[0].password);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    const reason = new URLSearchParams(window.location.search).get("siwc");
+    if (!reason) return null;
+    return reason === "unavailable"
+      ? "ChatGPT sign-in is not available on this host."
+      : "ChatGPT sign-in did not finish.";
+  });
   const [pending, setPending] = useState(false);
   const [chatgpt, setChatgpt] = useState<{ available: boolean; reason?: string } | null>(null);
 
   useEffect(() => {
-    const reason = new URLSearchParams(window.location.search).get("siwc");
-    if (reason) setError(reason === "unavailable" ? "ChatGPT sign-in is not available on this host." : "ChatGPT sign-in did not finish.");
     void fetch("/api/siwc/status")
       .then((response) => response.json())
       .then((data: { available?: boolean; reason?: string }) => setChatgpt({ available: Boolean(data.available), reason: data.reason }))
