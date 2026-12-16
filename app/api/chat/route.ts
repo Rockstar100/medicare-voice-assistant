@@ -6,6 +6,7 @@ import { getDatabase } from "@/lib/db/client";
 import { prepareDatabase } from "@/lib/db/migrate";
 import { limit, originAllowed, readCookie, sessionCookie, SESSION_COOKIE } from "@/lib/http";
 import { excerptReply, NOT_ENOUGH, searchKnowledge } from "@/lib/rag/grounded";
+import { phraseClinicReply } from "@/lib/rag/llm";
 import { isSession, requirePermission } from "@/lib/auth/guard";
 import { logError } from "@/lib/security/redact";
 
@@ -41,14 +42,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ response: EMERGENCY_REPLY, sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type === "greeting") {
-      return NextResponse.json({ response: decision.action.speech, sources: [], card: null, persistence: "not_configured" });
+      return NextResponse.json({ response: await phraseClinicReply(decision.action.speech, body.message), sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type !== "knowledge") {
-      return NextResponse.json({ response: NOT_STORED, sources: [], card: null, persistence: "not_configured" });
+      return NextResponse.json({ response: await phraseClinicReply(NOT_STORED, body.message), sources: [], card: null, persistence: "not_configured" });
     }
     const found = searchKnowledge(body.message);
+    const draft = found.enough ? excerptReply(found.sources, body.message) : NOT_ENOUGH;
     return NextResponse.json({
-      response: found.enough ? excerptReply(found.sources, body.message) : NOT_ENOUGH,
+      response: await phraseClinicReply(draft, body.message),
       sources: found.sources,
       card: null,
       persistence: "not_configured",

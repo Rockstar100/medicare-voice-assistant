@@ -39,6 +39,32 @@ export function getAvailableProvider(): LLMProvider {
   return resolved.provider;
 }
 
+function keepsDraftFacts(draft: string, spoken: string): boolean {
+  const facts = draft.match(/\$\d+(?:\.\d+)?|\d{1,2}:\d{2}|\(\d{3}\)\s*\d{3}-\d{4}|\b(?:Dr\.?\s+[A-Z][a-z]+|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mira)\b/g) ?? [];
+  const said = spoken.toLowerCase();
+  if (!facts.every((fact) => said.includes(fact.toLowerCase()))) return false;
+  if (draft.includes("?") && !spoken.includes("?")) return false;
+  return true;
+}
+
+/** Say the server's draft through the configured chat model. The draft stays if the model drops a fact. */
+export async function phraseClinicReply(draft: string, userMessage: string): Promise<string> {
+  const resolved = resolveChatProvider();
+  if (!resolved.ok || !draft.trim()) return draft;
+  try {
+    const result = await generateResponse(
+      "You are Mira, MediCare's receptionist. Say the draft out loud in one or two short sentences. Keep every name, clock time, date, price, phone number, and question from the draft. Do not add a fact that is not in the draft.",
+      userMessage || "Say the draft.",
+      draft
+    );
+    const spoken = result.response.replace(/\s+/g, " ").trim();
+    if (!spoken || !keepsDraftFacts(draft, spoken)) return draft;
+    return spoken;
+  } catch {
+    return draft;
+  }
+}
+
 function providerKey(): string {
   const resolved = resolveChatProvider(process.env);
   if (!resolved.ok) throw new Error(resolved.message);

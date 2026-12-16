@@ -3,6 +3,7 @@ import { DOCTORS, EMERGENCY_REPLY, VISITS, doctorById, type VisitType } from "..
 import { getClinicTimezone } from "../clinic-schedule";
 import type { Db } from "../db/client";
 import { NOT_ENOUGH, excerptReply, resolveFollowUp, searchKnowledge, type SupportingSource } from "../rag/grounded";
+import { phraseClinicReply } from "../rag/llm";
 import { redact } from "../security/redact";
 import { formatSpokenWhen } from "../time/clinic-time";
 import { casualWhen } from "../voice/say";
@@ -503,6 +504,10 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   } else {
     const proposed = await proposeFromDraft(db, session.id, draft, now, draft.pending?.appointmentId);
     result = await finish(db, annotated, proposed.draft, `${lead}${proposed.speech}`.trim(), now, { card: proposed.card });
+  }
+
+  if (interpreted.action.type !== "emergency") {
+    result = { ...result, response: await phraseClinicReply(result.response, message) };
   }
 
   if (input.idempotencyKey) {
