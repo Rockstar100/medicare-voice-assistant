@@ -28,7 +28,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Unexpected origin" }, { status: 403 });
   }
 
-  let body: { message?: unknown; channel?: "text" | "browser" | "live" };
+  let body: { message?: unknown; channel?: "text" | "browser" | "live"; details?: { patientName?: unknown; date?: unknown; time?: unknown } };
   try {
     body = await request.json();
   } catch {
@@ -104,6 +104,13 @@ export async function POST(request: NextRequest) {
       channel: body.channel ?? "text",
       idempotencyKey: request.headers.get("idempotency-key"),
       bookedBy: auth.userId,
+      details: body.details
+        ? {
+            patientName: typeof body.details.patientName === "string" ? body.details.patientName : undefined,
+            date: typeof body.details.date === "string" ? body.details.date : undefined,
+            time: typeof body.details.time === "string" ? body.details.time : undefined,
+          }
+        : undefined,
       complete: provider.ok
         ? async (instructions, user) => {
             const spoken = await generateResponse(

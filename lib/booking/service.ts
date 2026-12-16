@@ -17,6 +17,7 @@ import {
   type Draft,
   type ProposalSnapshot,
 } from "./interpret";
+import { normalizeBookingTime } from "./clock";
 
 export type Channel = "text" | "browser" | "live";
 
@@ -49,7 +50,59 @@ export interface TurnInput {
   channel?: Channel;
   idempotencyKey?: string | null;
   bookedBy?: string | null;
+  details?: { patientName?: string | null; date?: string | null; time?: string | null };
   complete?: (instructions: string, user: string) => Promise<string>;
+}
+
+function titleName(value: string): string {
+  return value.replace(/\S+/g, (word) => word.charAt(0).toUpperCase() + word.slice(1));
+}
+
+function applySpokenDetails(draft: Draft, details: TurnInput["details"]): void {
+  if (!details) return;
+  let changed = false;
+  const name = details.patientName?.trim();
+  if (name && titleName(name) !== draft.patientName) {
+    draft.patientName = titleName(name).slice(0, 80);
+    changed = true;
+  }
+  const date = details.date?.trim();
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date !== draft.date) {
+    draft.date = date;
+    changed = true;
+  }
+  const rawTime = details.time?.trim();
+  if (rawTime) {
+    const clock = normalizeBookingTime(rawTime);
+    if (clock.time && clock.time !== draft.time) {
+      draft.time = clock.time;
+      draft.timePreference = null;
+      draft.ambiguousTime = null;
+      changed = true;
+    } else if (!clock.time && clock.ambiguous && clock.ambiguous !== draft.ambiguousTime) {
+      draft.time = null;
+      draft.ambiguousTime = clock.ambiguous;
+      changed = true;
+    }
+  }
+  if (changed) {
+    draft.proposal = null;
+    draft.revision += 1;
+  }
+}
+
+function tidyDraftClock(draft: Draft): void {
+  if (!draft.time || /^\d{2}:\d{2}$/.test(draft.time)) return;
+  const clock = normalizeBookingTime(draft.time);
+  if (clock.time) {
+    draft.time = clock.time;
+    draft.ambiguousTime = null;
+  } else if (clock.ambiguous) {
+    draft.time = null;
+    draft.ambiguousTime = clock.ambiguous;
+  } else {
+    draft.time = null;
+  }
 }
 
 const PROPOSAL_MS = 10 * 60 * 1000;
@@ -521,8 +574,10 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   }
   const annotated = annotate(session, input.channel, message);
   let draft = created ? emptyDraft() : await loadDraft(db, session.id);
+  tidyDraftClock(draft);
   (draft as Draft & { sessionId: string }).sessionId = session.id;
   await addTranscript(db, session.id, "user", message, now);
+  applySpokenDetails(draft, input.details);
 
   const interpreted = interpret(draft, message, now);
   draft = interpreted.draft;
@@ -563,21 +618,26 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   } else if (interpreted.action.type === "capability") {
     result = await finish(db, annotated, draft, `${lead}${CAPABILITY_FACTS}`, now, heard);
   } else if (interpreted.action.type === "conversation") {
-    const query = resolveFollowUp(message, session.last_topic);
-    const found = searchKnowledge(query);
-    if (found.enough) annotated.last_topic = query.slice(0, 160);
-    const aboutMira = /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\b|\b(?:ai|bot|robot|human|real person|mira)\b|\byour name\b/i.test(message);
-    const notes = found.enough
-      ? `Clinic notes:\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
-      : "No clinic note matches this. Do not guess a price, hour, address, or policy.";
-    if (!found.enough && !aboutMira) speak = false;
-    const progress = draft.date || draft.proposal
-      ? `A booking is in progress and is not confirmed. Day: ${draft.date ?? "not set"}. Time: ${draft.time ?? "not set"}.`
-      : "No visit is in progress.";
-    result = await finish(db, annotated, draft, `${lead}${MIRA_FACTS}\n${progress}\n${notes}`, now, {
-      ...heard,
-      sources: found.enough ? found.sources : [],
-    });
+    const bookingOpen = Boolean(
+      draft.date || draft.time || draft.timePreference || draft.ambiguousTime || draft.proposal || draft.patientName || draft.visitType
+    );
+    if (bookingOpen) {
+      const missing = nextMissingQuestion(draft) ?? "The visit is not booked yet.";
+      result = await finish(db, annotated, draft, `${lead}${missing}`, now, heard);
+    } else {
+      const query = resolveFollowUp(message, session.last_topic);
+      const found = searchKnowledge(query);
+      if (found.enough) annotated.last_topic = query.slice(0, 160);
+      const aboutMira = /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\b|\b(?:ai|bot|robot|human|real person|mira)\b|\byour name\b/i.test(message);
+      const notes = found.enough
+        ? `Clinic notes:\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
+        : "I don't have that in the clinic notes. Do not guess a price, hour, address, or policy.";
+      if (!found.enough && !aboutMira) speak = false;
+      result = await finish(db, annotated, draft, `${lead}${MIRA_FACTS}\nNo visit is in progress.\n${notes}`, now, {
+        ...heard,
+        sources: found.enough ? found.sources : [],
+      });
+    }
   } else if (interpreted.action.type === "greeting") {
     result = await finish(db, annotated, draft, `${lead}${GREETING_FACTS[interpreted.action.kind]}`, now, heard);
   } else {
@@ -1075,9 +1135,14 @@ export async function reviseDraft(
   now = new Date()
 ): Promise<Draft> {
   const draft = await loadDraft(db, sessionId);
-  if (patch.patientName !== undefined) draft.patientName = patch.patientName;
+  if (patch.patientName !== undefined) draft.patientName = patch.patientName ? titleName(patch.patientName.trim()).slice(0, 80) : null;
   if (patch.date !== undefined) draft.date = patch.date;
-  if (patch.time !== undefined) draft.time = patch.time;
+  if (patch.time !== undefined) {
+    const clock = patch.time?.trim() ? normalizeBookingTime(patch.time) : { time: null, ambiguous: null };
+    draft.time = clock.time;
+    draft.ambiguousTime = clock.ambiguous;
+    if (clock.time) draft.timePreference = null;
+  }
   draft.revision += 1;
   draft.proposal = null;
   await supersedeOpen(db, sessionId);
