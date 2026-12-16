@@ -1,3 +1,5 @@
+import { azureChatModels } from "../providers/config";
+
 /** Model names used by the app. Each can be overridden with an environment variable. */
 
 export function getGoogleModel(): string {
@@ -20,4 +22,8 @@ export function getOpenAIModel(): string {
 
 export function getOpenAIEmbeddingModel(): string {
   return process.env.OPENAI_EMBEDDING_MODEL || "text-embedding-3-small";
+}
+
+export function getAzureChatModels(): string[] {
+  return azureChatModels(process.env);
 }

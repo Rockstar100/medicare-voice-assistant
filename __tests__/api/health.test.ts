@@ -5,6 +5,9 @@ describe("Health API", () => {
   beforeEach(() => {
     delete process.env.OPENAI_API_KEY;
     delete process.env.GOOGLE_API_KEY;
+    delete process.env.AZURE_OPENAI_API_KEY;
+    delete process.env.AZURE_OPENAI_ENDPOINT;
+    delete process.env.AZURE_OPENAI_MODELS;
     delete process.env.CHAT_PROVIDER;
     delete process.env.VOICE_PROVIDER;
     delete process.env.DATABASE_URL;
@@ -13,6 +16,9 @@ describe("Health API", () => {
   afterEach(() => {
     delete process.env.OPENAI_API_KEY;
     delete process.env.GOOGLE_API_KEY;
+    delete process.env.AZURE_OPENAI_API_KEY;
+    delete process.env.AZURE_OPENAI_ENDPOINT;
+    delete process.env.AZURE_OPENAI_MODELS;
     delete process.env.CHAT_PROVIDER;
   });
 
