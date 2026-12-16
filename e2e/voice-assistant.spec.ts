@@ -1,6 +1,12 @@
 import { test, expect } from "@playwright/test";
 
 test.describe("MediCare receptionist", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/login");
+    await page.getByRole("button", { name: /Talk to Mira and book a visit/ }).click();
+    await expect(page.getByText("Fictional clinic demo")).toBeVisible();
+  });
+
   test("books from typed text against the local database", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByText("Fictional clinic demo")).toBeVisible();
@@ -30,6 +36,12 @@ test.describe("MediCare receptionist", () => {
 });
 
 test.describe("mocked speech is not a live voice test", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/login");
+    await page.getByRole("button", { name: /Talk to Mira and book a visit/ }).click();
+    await expect(page.getByText("Fictional clinic demo")).toBeVisible();
+  });
+
   test("labels the browser path when natural voice is not configured", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByText(/Browser speech fallback|fallback/)).toBeVisible();

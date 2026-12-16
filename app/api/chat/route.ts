@@ -6,11 +6,15 @@ import { getDatabase } from "@/lib/db/client";
 import { prepareDatabase } from "@/lib/db/migrate";
 import { limit, originAllowed, readCookie, sessionCookie, SESSION_COOKIE } from "@/lib/http";
 import { excerptReply, NOT_ENOUGH, searchKnowledge } from "@/lib/rag/grounded";
+import { isSession, requirePermission } from "@/lib/auth/guard";
 import { logError } from "@/lib/security/redact";
 
 const NOT_STORED = "I can answer clinic questions, but I can't confirm an appointment until scheduling storage is connected.";
 
 export async function POST(request: NextRequest) {
+  const auth = requirePermission(request, "chat");
+  if (!isSession(auth)) return auth;
+
   const blocked = limit(request, { name: "chat", limit: 20, windowMs: 60_000 });
   if (blocked) return blocked;
   if (!originAllowed(request)) {
@@ -55,6 +59,7 @@ export async function POST(request: NextRequest) {
       message: body.message,
       channel: body.channel ?? "text",
       idempotencyKey: request.headers.get("idempotency-key"),
+      bookedBy: auth.userId,
     });
     const response = NextResponse.json(result);
     response.headers.set("Set-Cookie", sessionCookie(result.sessionId));

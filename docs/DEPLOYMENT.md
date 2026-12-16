@@ -7,7 +7,8 @@ This app is a fictional San Francisco clinic demo. It is not for real patients a
 - `DATABASE_URL` for any confirmed booking. Use a Postgres instance you already operate, or `pglite:./data/clinic` for a local file. This project does not create a remote database.
 - `OPENAI_API_KEY` and `VOICE_PROVIDER=live` for GPT-Live. Without them, the page stays on the labeled browser-speech fallback.
 - `CHAT_PROVIDER` when both Gemini and OpenAI keys are present.
-- `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` before the staff page can sign in.
+- `SESSION_SECRET` so patient, receptionist, and admin sign-in cookies cannot be forged.
+- `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` for the extra staff-password form. A signed-in admin can open staff tools without that password.
 - Commercial approval before any hosted ChatGPT plan usage. The local adapter stays off unless `CHATGPT_PLAN_USAGE=local` and the host is `127.0.0.1`.
 
 Optional: `GOOGLE_API_KEY`, notification URLs, `CRON_SECRET`, `OPENAI_LIVE_USD_PER_MINUTE`.

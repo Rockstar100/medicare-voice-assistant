@@ -266,7 +266,8 @@ export function bookSlot(
   date: string,
   time: string,
   patientName?: string,
-  reason?: string
+  reason?: string,
+  bookedBy?: string
 ): { success: boolean; appointmentId?: string } {
   if (!isSlotAvailable(date, time)) {
     return { success: false };
@@ -281,6 +282,7 @@ export function bookSlot(
     patientName: patientName || "Unknown",
     reason: reason || "Not specified",
     appointmentId,
+    ...(bookedBy ? { bookedBy } : {}),
   });
 
   if (!booked) {

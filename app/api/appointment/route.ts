@@ -5,6 +5,7 @@ import { getDatabase } from "@/lib/db/client";
 import { prepareDatabase } from "@/lib/db/migrate";
 import { limit, originAllowed, readCookie, SESSION_COOKIE } from "@/lib/http";
 import { listOpenings } from "@/lib/booking/schedule";
+import { isSession, requirePermission } from "@/lib/auth/guard";
 import { logError } from "@/lib/security/redact";
 
 async function databaseOrNull() {
@@ -15,6 +16,9 @@ async function databaseOrNull() {
 }
 
 export async function GET(request: NextRequest) {
+  const auth = requirePermission(request, "book");
+  if (!isSession(auth)) return auth;
+
   const blocked = limit(request, { name: "appointment-list", limit: 60, windowMs: 60_000 });
   if (blocked) return blocked;
   const database = await databaseOrNull();
@@ -29,6 +33,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = requirePermission(request, "book");
+  if (!isSession(auth)) return auth;
+
   const blocked = limit(request, { name: "appointment", limit: 10, windowMs: 60_000 });
   if (blocked) return blocked;
   if (!originAllowed(request)) return NextResponse.json({ error: "Unexpected origin" }, { status: 403 });
@@ -53,6 +60,7 @@ export async function POST(request: NextRequest) {
       sessionId,
       message: "yes",
       idempotencyKey: request.headers.get("idempotency-key"),
+      bookedBy: auth.userId,
     });
     return NextResponse.json(result, { status: result.card?.status === "booked" ? 200 : 409 });
   } catch (error) {

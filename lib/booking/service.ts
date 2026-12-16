@@ -44,6 +44,7 @@ export interface TurnInput {
   now?: Date;
   channel?: Channel;
   idempotencyKey?: string | null;
+  bookedBy?: string | null;
   complete?: (instructions: string, user: string) => Promise<string>;
 }
 
@@ -319,7 +320,8 @@ async function commitBooking(
   sessionId: string,
   draft: Draft,
   idempotencyKey: string,
-  now: Date
+  now: Date,
+  bookedBy: string | null
 ): Promise<{ ok: true; id: string; replayed: boolean } | { ok: false; reason: string }> {
   const proposal = draft.proposal;
   if (!proposal || proposal.phase !== "ready" || !proposal.patientName || !proposal.visitType) {
@@ -363,8 +365,8 @@ async function commitBooking(
       await tx.query(
         `INSERT INTO appointments (
           id, session_id, proposal_id, doctor_id, patient_name, phone, visit_type, reason,
-          local_date, local_time, starts_at, ends_at, status, idempotency_key, created_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'booked',$13,$14)`,
+          local_date, local_time, starts_at, ends_at, status, idempotency_key, created_at, booked_by
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'booked',$13,$14,$15)`,
         [
           id,
           sessionId,
@@ -380,6 +382,7 @@ async function commitBooking(
           still.opening.endsAt,
           idempotencyKey,
           now.toISOString(),
+          bookedBy,
         ]
       );
       await tx.query(`UPDATE proposals SET status = 'booked' WHERE id = $1`, [proposal.id]);
@@ -489,7 +492,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   } else if (interpreted.action.type === "waitlist") {
     result = await createWaitlist(db, annotated, draft, now, lead);
   } else if (interpreted.action.type === "affirm") {
-    result = await affirm(db, annotated, draft, input.idempotencyKey, now, lead);
+    result = await affirm(db, annotated, draft, input.idempotencyKey, now, lead, input.bookedBy ?? null);
   } else if (interpreted.action.type === "reschedule") {
     result = await startReschedule(db, annotated, draft, now, lead);
   } else {
@@ -649,7 +652,8 @@ async function affirm(
   draft: Draft,
   idempotencyKey: string | null | undefined,
   now: Date,
-  lead: string
+  lead: string,
+  bookedBy: string | null
 ): Promise<TurnResult> {
   if (draft.pending?.type === "cancel") {
     const updated = await db.query(
@@ -700,7 +704,7 @@ async function affirm(
     });
   }
 
-  const booked = await commitBooking(db, session.id, draft, key, now);
+  const booked = await commitBooking(db, session.id, draft, key, now, bookedBy);
   if (!booked.ok) {
     const speech =
       booked.reason === "expired" || booked.reason === "stale"

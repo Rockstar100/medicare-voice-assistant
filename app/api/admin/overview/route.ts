@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readAdmin } from "@/lib/admin/auth";
+import { getRequestSession } from "@/lib/auth/guard";
+import { hasPermission } from "@/lib/auth/roles";
 import { getDatabase } from "@/lib/db/client";
 import { prepareDatabase } from "@/lib/db/migrate";
 import { readCookie } from "@/lib/http";
@@ -9,6 +11,8 @@ import { resolveChatProvider } from "@/lib/providers/config";
 import { logError } from "@/lib/security/redact";
 
 function authorized(request: NextRequest): boolean {
+  const session = getRequestSession(request);
+  if (session && hasPermission(session.role, "manageUsers")) return true;
   return readAdmin(readCookie(request, "mc_admin"), request.headers.get("x-csrf-token"), request.method);
 }
 

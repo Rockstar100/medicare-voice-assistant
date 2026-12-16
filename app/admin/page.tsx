@@ -1,12 +1,22 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 
 export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [csrf, setCsrf] = useState("");
   const [message, setMessage] = useState("Sign in to see callback requests and provider status.");
   const [overview, setOverview] = useState<string>("");
+
+  useEffect(() => {
+    fetch("/api/admin/overview")
+      .then(async (response) => {
+        if (!response.ok) return;
+        setOverview(JSON.stringify(await response.json(), null, 2));
+        setMessage("Signed in as a clinic admin.");
+      })
+      .catch(() => undefined);
+  }, []);
 
   async function login(event: FormEvent) {
     event.preventDefault();

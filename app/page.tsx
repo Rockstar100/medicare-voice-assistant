@@ -7,6 +7,7 @@ import { createRecognitionBinding, type RecognitionLike } from "@/lib/voice/reco
 import { createTurnQueue } from "@/lib/voice/turn-queue";
 import { interruptPlayback, mayPlay, type Playback } from "@/lib/voice/playback";
 import { commentaryEvent, handleLiveEvent } from "@/lib/voice/live-events";
+import { AccountBar } from "@/app/components/account-bar";
 
 interface Card {
   kind: string;
@@ -303,6 +304,7 @@ export default function Home() {
   return (
     <main className="min-h-screen bg-[#f3efe6] text-stone-900">
       <div className="mx-auto flex min-h-screen w-full max-w-3xl flex-col px-4 py-6 md:py-10">
+        <AccountBar />
         <p className="text-sm text-stone-500">
           Fictional clinic demo. Not for real patients. This product is not HIPAA compliant.
         </p>

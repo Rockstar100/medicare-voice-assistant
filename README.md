@@ -15,6 +15,7 @@ A voice-enabled receptionist for a healthcare clinic. Patients talk to it in the
 - Explicit chat, embedding, and voice providers. A key alone is not reported as connected
 - Per-IP rate limiting on the chat and booking endpoints (in memory, per server instance)
 - Logs keep only metadata, never messages, patient names or visit reasons
+- Sign-in with patient, receptionist, and admin roles. Patients book visits and see their own appointments. Receptionists see the full schedule. Admins assign roles.
 
 The clinic is fictional. This demo is not for real patients and is not a HIPAA claim.
 
@@ -30,11 +31,21 @@ See `docs/AUDIT.md`, `docs/PROVIDERS.md`, and `docs/DEPLOYMENT.md`. Live GPT-Liv
 
 ## Structure
 
-- `app/` pages and API routes (`chat`, `appointment`, `health`, `warmup`)
+- `app/` pages and API routes (`chat`, `appointment`, `health`, `warmup`, `auth`, `bookings`, `users`)
 - `lib/` slot generation, clinic schedule, booking store, grounding check, rate limiting, speech helper, retrieval and LLM code
 - `knowledge-base/` clinic content the assistant answers from
 - `__tests__/`, `e2e/` unit and end-to-end tests
 - `.github/workflows/` CI
+
+## Sign in
+
+The clinic screens require a signed-in account. Demo passwords are on the sign-in page:
+
+- `patient@medicare.clinic` / `patient123` — assistant and that patient's own bookings
+- `desk@medicare.clinic` / `desk123` — front desk schedule
+- `admin@medicare.clinic` / `admin123` — role assignments
+
+Set `SESSION_SECRET` in production so the sign-in cookie cannot be forged.
 
 ## Author
 
