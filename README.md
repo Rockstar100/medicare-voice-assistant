@@ -19,7 +19,7 @@ A voice-enabled receptionist for a healthcare clinic. Patients talk to it in the
 
 The clinic is fictional. This demo is not for real patients and is not a HIPAA claim.
 
-See `docs/AUDIT.md`, `docs/PROVIDERS.md`, and `docs/DEPLOYMENT.md`. Live GPT-Live audio is blocked until `OPENAI_API_KEY` is set. Hosted ChatGPT plan usage is not available.
+See `docs/AUDIT.md`, `docs/PROVIDERS.md`, and `docs/DEPLOYMENT.md`. Live GPT-Live audio is blocked until `OPENAI_API_KEY` is set. Your own ChatGPT plan can be tested at `http://127.0.0.1` with `CHATGPT_PLAN_USAGE=local` and `SIWC_ENCRYPTION_KEY`.
 
 ## Tech stack
 

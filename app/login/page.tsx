@@ -161,7 +161,7 @@ export default function LoginPage() {
             </button>
           ) : (
             <p className="mt-2 text-sm text-stone-600">
-              {chatgpt?.reason || "Checking whether ChatGPT sign-in can run here."} Demo clinic accounts below still work. Voice, speech, and embeddings stay on the clinic setup and never use a ChatGPT plan token.
+              {chatgpt?.reason || "Checking whether ChatGPT sign-in can run here."}
             </p>
           )}
         </section>

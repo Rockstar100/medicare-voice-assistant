@@ -9,7 +9,7 @@ This app is a fictional San Francisco clinic demo. It is not for real patients a
 - `CHAT_PROVIDER` when both Gemini and OpenAI keys are present.
 - `SESSION_SECRET` so patient, receptionist, and admin sign-in cookies cannot be forged.
 - `ADMIN_PASSWORD` and `ADMIN_SESSION_SECRET` for the extra staff-password form. A signed-in admin can open staff tools without that password.
-- Commercial approval before any hosted ChatGPT plan usage. The local adapter stays off unless `CHATGPT_PLAN_USAGE=local` and the host is `127.0.0.1`.
+- To test with your own ChatGPT plan, run the app at `http://127.0.0.1` with `CHATGPT_PLAN_USAGE=local` and `SIWC_ENCRYPTION_KEY`. OpenAI finishes that sign-in only on that address. Plan tokens are not used for voice.
 
 Optional: `GOOGLE_API_KEY`, notification URLs, `CRON_SECRET`, `OPENAI_LIVE_USD_PER_MINUTE`.
 
@@ -27,4 +27,4 @@ Deploy the previous release. The migration only adds tables and a trigger; it do
 
 Locally tested: booking proposals, overlap prevention, idempotency, PGlite reopen, clinic timezone math, the utterance queue, provider status, the disabled plan adapter, notification `not_configured`, and the text UI when Playwright browsers are installed.
 
-Not live-verified: a real GPT-Live session, speech quality, provider billing, email or SMS delivery, and hosted ChatGPT plan usage. Those stay blocked until the credentials above exist. Mocked session tests are not a listening test.
+Not live-verified: a real GPT-Live session, speech quality, provider billing, email or SMS delivery, and a completed ChatGPT plan sign-in. Those stay blocked until the credentials above exist. Mocked session tests are not a listening test.

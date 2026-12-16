@@ -54,25 +54,29 @@ export interface SiwcAttempt {
   createdAt: number;
 }
 
+function requestHostname(host: string): string {
+  return host.replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
+}
+
 export function evaluateSiwc(env: NodeJS.ProcessEnv, host: string): { available: true } | { available: false; reason: string } {
-  if (env.VERCEL || env.VERCEL_ENV || env.CHATGPT_PLAN_USAGE !== "local") {
+  if (env.CHATGPT_PLAN_USAGE !== "local") {
     return {
       available: false,
       reason:
-        "ChatGPT sign-in is off on this public site. It can run on your own computer at 127.0.0.1. Demo sign-in still works, and a ChatGPT token is never used for voice.",
+        "Your own ChatGPT plan can be tested on this computer at http://127.0.0.1. Set CHATGPT_PLAN_USAGE=local and SIWC_ENCRYPTION_KEY, then choose Continue with ChatGPT. Demo accounts still work on this address. Voice stays on the clinic setup.",
     };
   }
-  const hostname = host.replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
-  if (hostname !== "127.0.0.1") {
+  if (requestHostname(host) !== "127.0.0.1") {
     return {
       available: false,
-      reason: "The local flow only accepts http://127.0.0.1. localhost and public hosts are not eligible.",
+      reason:
+        "OpenAI finishes ChatGPT sign-in only at http://127.0.0.1, so this address keeps the demo accounts. Your plan is used for text on that local test. Voice stays on the clinic setup.",
     };
   }
   if (!env.SIWC_ENCRYPTION_KEY) {
     return {
       available: false,
-      reason: "SIWC_ENCRYPTION_KEY is required before any ChatGPT token can be stored. Paid API fallback stays off.",
+      reason: "SIWC_ENCRYPTION_KEY is required before your ChatGPT token can be stored. The clinic API key is not used in its place.",
     };
   }
   return { available: true };
