@@ -43,7 +43,6 @@ interface Health {
   chat?: { label?: string; status?: string; message?: string };
   voice?: { provider?: string; label?: string; naturalVoice?: boolean; message?: string };
   booking?: { status?: string };
-  siwc?: { reason?: string; planText?: string };
   costEstimate?: string;
   demo?: boolean;
 }
@@ -375,7 +374,6 @@ export default function Home() {
             <p>{setup.voice}</p>
             <p>{setup.booking}</p>
             {health?.costEstimate && <p>{health.costEstimate}</p>}
-            {health?.siwc?.reason && <p>{health.siwc.reason}</p>}
           </div>
         </details>
 
