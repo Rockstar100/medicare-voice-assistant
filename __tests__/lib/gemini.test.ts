@@ -48,9 +48,9 @@ describe("Provider and model selection", () => {
     expect(() => getAvailableProvider()).toThrow(/CHAT_PROVIDER/);
   });
 
-  it("defaults to the documented Gemini chat, fallback and embedding models", () => {
+  it("defaults to the documented Gemini models and does not invent a fallback", () => {
     expect(getGoogleModel()).toBe("gemini-3.5-flash-lite");
-    expect(getGoogleFallbackModel()).toBe("gemini-3.5-flash");
+    expect(getGoogleFallbackModel()).toBeNull();
     expect(getGoogleEmbeddingModel()).toBe("gemini-embedding-001");
   });
 

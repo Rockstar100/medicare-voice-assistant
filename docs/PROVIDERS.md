@@ -17,7 +17,7 @@ A configured key is `configured_unverified`. Health does not call it connected. 
 
 Statuses: `not_configured`, `configured_unverified`, `verified`, `invalid_credential`, `model_unavailable`, `permission_or_billing`, `temporary_failure`.
 
-`ALLOW_PROVIDER_FALLBACK` must be `true` before patient data is sent to a second vendor. The default is off. Gemini may still retry another Gemini model.
+`ALLOW_PROVIDER_FALLBACK` must be `true` before patient data is sent to a second vendor. The default is off. Gemini retries another Gemini model only when `GOOGLE_FALLBACK_MODEL` is set.
 
 Placeholder values that contain `...`, or the exact words `changeme`, `placeholder`, `your-key`, `insert-key`, `todo`, `xxx`, `sk-`, or `aiza`, are `invalid_credential`.
 

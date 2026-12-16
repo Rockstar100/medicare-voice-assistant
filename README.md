@@ -24,7 +24,7 @@ See `docs/AUDIT.md`, `docs/PROVIDERS.md`, and `docs/DEPLOYMENT.md`. Live GPT-Liv
 ## Tech stack
 
 - Next.js 16, React 19, TypeScript, Tailwind CSS
-- Google Gemini or OpenAI for chat, selected with `CHAT_PROVIDER`
+- Google Gemini or OpenAI for chat, selected with `CHAT_PROVIDER`. A second Gemini model runs only when `GOOGLE_FALLBACK_MODEL` is set
 - Postgres or PGlite for sessions, proposals, and appointments
 - Web Speech API as the labeled voice fallback; GPT-Live when voice is configured
 - Vitest and Playwright for tests, GitHub Actions for CI

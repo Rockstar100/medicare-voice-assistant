@@ -38,6 +38,12 @@ export function getAvailableProvider(): LLMProvider {
   return resolved.provider;
 }
 
+function providerKey(): string {
+  const resolved = resolveChatProvider(process.env);
+  if (!resolved.ok) throw new Error(resolved.message);
+  return resolved.credential;
+}
+
 async function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -90,10 +96,10 @@ export async function generateResponse(
         errorMessage.includes("free_tier") ||
         errorMessage.includes("resource_exhausted");
 
-      if (isQuotaError && provider === "google") {
+      if (isQuotaError && provider === "google" && getGoogleFallbackModel()) {
         try {
-          const fallbackModel = getGoogleFallbackModel();
-          console.log(`Quota exceeded, switching to ${fallbackModel}`);
+          const fallbackModel = getGoogleFallbackModel() as string;
+          console.log(`Quota exceeded, switching to configured model ${fallbackModel}`);
           const fallbackPromise = generateGoogleResponseWithModel(
             systemPrompt,
             userMessage,
@@ -118,10 +124,12 @@ export async function generateResponse(
 
       if (!isRetryable || attempt === maxRetries - 1) {
         // Not retryable or last attempt - try fallback model for Google
-        if (provider === "google" && attempt === maxRetries - 1) {
+        if (provider === "google" && attempt === maxRetries - 1 && getGoogleFallbackModel()) {
           try {
-            const fallbackModel = getGoogleFallbackModel();
-            console.log(`Falling back to ${fallbackModel} after ${attempt + 1} attempts`);
+            const fallbackModel = getGoogleFallbackModel() as string;
+            console.log(
+              `Using configured fallback model ${fallbackModel} after ${attempt + 1} attempts`
+            );
             const fallbackPromise = generateGoogleResponseWithModel(
               systemPrompt,
               userMessage,
@@ -158,7 +166,7 @@ async function generateOpenAIResponse(
   conversationHistory?: Message[]
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   const openai = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
+    apiKey: providerKey(),
   });
 
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
@@ -224,7 +232,7 @@ async function generateGoogleResponseWithModel(
   modelName: string,
   conversationHistory?: Message[]
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
-  const genAI = new GoogleGenerativeAI(process.env.GOOGLE_API_KEY!);
+  const genAI = new GoogleGenerativeAI(providerKey());
   
   // Convert OpenAI-style tools to Gemini function declarations
   const functionDeclarations = tools?.map((tool) => ({

@@ -4,8 +4,10 @@ export function getGoogleModel(): string {
   return process.env.GOOGLE_MODEL || "gemini-3.5-flash-lite";
 }
 
-export function getGoogleFallbackModel(): string {
-  return process.env.GOOGLE_FALLBACK_MODEL || "gemini-3.5-flash";
+/** Set only when the clinic wants a second Gemini model after quota or overload. */
+export function getGoogleFallbackModel(): string | null {
+  const value = process.env.GOOGLE_FALLBACK_MODEL?.trim();
+  return value || null;
 }
 
 export function getGoogleEmbeddingModel(): string {
