@@ -35,6 +35,17 @@ export interface SiwcAccount {
   clientId?: string | null;
 }
 
+/** Public signing key from OpenAI's JWKS, including the key id used to verify the token. */
+export interface SigningJwk {
+  kid?: string;
+  kty?: string;
+  n?: string;
+  e?: string;
+  alg?: string;
+  use?: string;
+  [key: string]: unknown;
+}
+
 export interface SiwcAttempt {
   state: string;
   nonce: string;
@@ -302,7 +313,7 @@ export async function exchangeAuthorizationCode(options: {
 
 export function verifyIdToken(
   token: string,
-  jwk: JsonWebKey,
+  jwk: SigningJwk,
   expected: { nonce: string; audience: string; now?: Date }
 ): { sub: string; email: string | null; name: string | null } {
   const parts = token.split(".");

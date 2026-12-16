@@ -9,6 +9,7 @@ import {
   exchangeAuthorizationCode,
   JWKS_URL,
   verifyIdToken,
+  type SigningJwk,
   type SiwcAttempt,
 } from "@/lib/siwc/adapter";
 
@@ -46,7 +47,7 @@ export async function GET(request: NextRequest) {
     });
     const jwksResponse = await fetch(JWKS_URL);
     if (!jwksResponse.ok) return fail(request, "invalid_id_token");
-    const jwks = (await jwksResponse.json()) as { keys?: JsonWebKey[] };
+    const jwks = (await jwksResponse.json()) as { keys?: SigningJwk[] };
     const header = JSON.parse(Buffer.from(tokens.idToken.split(".")[0], "base64url").toString("utf8")) as { kid?: string };
     const jwk = jwks.keys?.find((key) => key.kid === header.kid);
     if (!jwk) return fail(request, "invalid_id_token");
