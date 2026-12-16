@@ -124,6 +124,14 @@ describe("auth and roles", () => {
     expect(own.status).toBe(200);
     expect(ownBody.bookings).toHaveLength(1);
     expect(ownBody.bookings[0].patientName).toBe("Ava Patel");
+    expect(ownBody.bookings[0].doctorName).toContain("Dr.");
+    expect(ownBody.bookings[0].date).toBe("2026-12-16");
+    expect(ownBody.bookings[0].time).toBe("09:30");
+
+    const ownDesk = await listBookings(request("http://localhost:3000/api/bookings?mine=1", "receptionist"));
+    const ownDeskBody = await ownDesk.json();
+    expect(ownDeskBody.bookings).toHaveLength(1);
+    expect(ownDeskBody.bookings[0].patientName).toBe("Walk in");
 
     const all = await listBookings(request("http://localhost:3000/api/bookings", "receptionist"));
     const allBody = await all.json();

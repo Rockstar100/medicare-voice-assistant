@@ -8,6 +8,8 @@ import { createTurnQueue } from "@/lib/voice/turn-queue";
 import { interruptPlayback, mayPlay, type Playback } from "@/lib/voice/playback";
 import { commentaryEvent, handleLiveEvent } from "@/lib/voice/live-events";
 import { AccountBar } from "@/app/components/account-bar";
+import { visitLabel } from "@/lib/clinic/catalog";
+import { spokenOpening } from "@/lib/voice/say";
 
 interface Card {
   kind: string;
@@ -26,6 +28,15 @@ interface Line {
   content: string;
   sources?: { sourceId: string; excerpt: string }[];
   card?: Card | null;
+}
+
+interface Visit {
+  appointmentId: string;
+  date: string;
+  time: string;
+  patientName: string;
+  visitType?: string;
+  doctorName?: string;
 }
 
 interface Health {
@@ -61,6 +72,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
   const [health, setHealth] = useState<Health | null>(null);
   const [card, setCard] = useState<Card | null>(null);
+  const [visits, setVisits] = useState<Visit[]>([]);
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
@@ -73,6 +85,17 @@ export default function Home() {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const liveRef = useRef<{ close: () => void } | null>(null);
   const voiceRepliesRef = useRef(true);
+
+  const loadVisits = useCallback(() => {
+    fetch("/api/bookings?mine=1")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { bookings?: Visit[] } | null) => setVisits(data?.bookings ?? []))
+      .catch(() => setVisits([]));
+  }, []);
+
+  useEffect(() => {
+    loadVisits();
+  }, [loadVisits]);
 
   useEffect(() => {
     fetch("/api/health")
@@ -135,7 +158,7 @@ export default function Home() {
   const sendText = useCallback(
     async (text: string) => {
       const started = performance.now();
-      setTask("Checking");
+      setTask("One moment");
       setLines((current) => [...current, { role: "user", content: text }]);
       try {
         const response = await fetch("/api/chat", {
@@ -157,6 +180,7 @@ export default function Home() {
           setTime(data.draft.time || "");
         }
         speak(data.response);
+        if (data.card?.status === "booked") loadVisits();
         const latency = Math.round(performance.now() - started);
         void fetch("/api/metrics", {
           method: "POST",
@@ -169,7 +193,7 @@ export default function Home() {
         setTask(null);
       }
     },
-    [health, speak]
+    [health, speak, loadVisits]
   );
 
   useEffect(() => {
@@ -343,12 +367,8 @@ export default function Home() {
                 <p className={`inline-block rounded-2xl px-4 py-3 text-left whitespace-pre-wrap ${
                   line.role === "user" ? "bg-stone-800 text-white" : "bg-white text-stone-900 ring-1 ring-stone-200"
                 }`}>{line.content}</p>
-                {line.sources && line.sources.length > 0 && (
-                  <ul className="mt-1 text-xs text-stone-500">
-                    {line.sources.map((source, sourceIndex) => (
-                      <li key={`${source.sourceId}-${sourceIndex}`}>{source.sourceId}: {source.excerpt}</li>
-                    ))}
-                  </ul>
+                {line.role === "assistant" && line.sources && line.sources.length > 0 && (
+                  <p className="mt-1 text-xs text-stone-500">From the clinic notes</p>
                 )}
               </article>
             ))}
@@ -386,14 +406,34 @@ export default function Home() {
             <h2 className="font-semibold">
               {card.status === "booked" ? "Booked" : card.kind === "handoff" ? "Callback request" : "Offer, not booked yet"}
             </h2>
-            <p className="mt-1">{card.summary}</p>
-            {card.patientName && <p className="mt-2">{card.patientName}</p>}
-            {card.date && <p>{card.date} {card.time} {card.doctor}</p>}
+            {card.date && card.time ? (
+              <p className="mt-1">{spokenOpening(card.date, card.time, card.doctor)}</p>
+            ) : (
+              <p className="mt-1">{card.summary}</p>
+            )}
+            {card.patientName && <p className="mt-2">{card.patientName}{visitLabel(card.visitType) ? ` · ${visitLabel(card.visitType)}` : ""}</p>}
             {card.status === "booked" && (
               <a className="mt-3 inline-block font-medium underline" href={`/api/appointments/${card.id}/calendar`}>
                 Download calendar invitation
               </a>
             )}
+          </section>
+        )}
+
+        {visits.length > 0 && (
+          <section className="mt-4 rounded-2xl border border-stone-200 bg-white p-4" aria-live="polite">
+            <h2 className="font-semibold">Your visits</h2>
+            <ul className="mt-2 space-y-2">
+              {visits.map((visit) => (
+                <li key={visit.appointmentId}>
+                  <p>{spokenOpening(visit.date, visit.time, visit.doctorName)}</p>
+                  <p className="text-sm text-stone-600">
+                    {visit.patientName}
+                    {visitLabel(visit.visitType) ? ` · ${visitLabel(visit.visitType)}` : ""}
+                  </p>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
 

@@ -1,3 +1,5 @@
+import { formatSpokenWhen } from "../time/clinic-time";
+
 /**
  * Turn clinic facts into something a receptionist would say out loud.
  * Every number, name, and clock time has to already be in the source text.
@@ -121,4 +123,20 @@ export function casualWhen(full: string): string {
   const weekday = full.split(",")[0];
   if (!clock || !weekday || weekday === full) return full;
   return `${weekday} at ${clock}`;
+}
+
+/** "Friday, December 18 at 10:30 AM with Dr. Michael Chen" */
+export function spokenOpening(date: string, time: string, doctor?: string | null): string {
+  const clock = String(time).match(/\d{2}:\d{2}/)?.[0] ?? String(time).slice(0, 5);
+  const day = String(date).match(/\d{4}-\d{2}-\d{2}/)?.[0] ?? "";
+  let when = day ? `${day} at ${clock}` : `${date} at ${clock}`;
+  if (day && clock) {
+    try {
+      const full = formatSpokenWhen(day, clock);
+      if (full) when = full.replace(/, \d{4},/, "");
+    } catch {
+      when = `${day} at ${clock}`;
+    }
+  }
+  return doctor ? `${when} with ${doctor}` : when;
 }

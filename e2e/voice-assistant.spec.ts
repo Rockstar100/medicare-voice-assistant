@@ -20,6 +20,8 @@ test.describe("MediCare receptionist", () => {
     await input.fill("yes");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.getByText(/You're booked/).first()).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your visits" })).toBeVisible();
+    await expect(page.getByText(/10:30 AM with Dr\. Michael Chen/).first()).toBeVisible();
     await expect(page.getByRole("link", { name: "Download calendar invitation" })).toBeVisible();
   });
 
@@ -32,6 +34,23 @@ test.describe("MediCare receptionist", () => {
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.getByRole("paragraph").filter({ hasText: "Monday through Friday" })).toBeVisible();
     await expect(input).toBeEnabled();
+  });
+
+  test("shows that visit on the front desk", async ({ page }) => {
+    const input = page.getByLabel("Type your message");
+    await input.fill("I need a follow-up with Dr. Chen on Friday at 2:30 pm. My name is Alex Rivera.");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(/Shall I book it/).first()).toBeVisible();
+    await input.fill("yes");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(/You're booked/).first()).toBeVisible();
+
+    await page.goto("/login");
+    await page.getByRole("button", { name: /See every booking at the front desk/ }).click();
+    await page.getByRole("link", { name: "Front desk" }).click();
+    await expect(page.getByRole("heading", { name: "Front desk" })).toBeVisible();
+    await expect(page.getByText(/2:30 PM with Dr\. Michael Chen/)).toBeVisible();
+    await expect(page.getByText("Alex Rivera").first()).toBeVisible();
   });
 });
 
