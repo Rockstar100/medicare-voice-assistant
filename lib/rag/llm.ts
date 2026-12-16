@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
+import { RECEPTIONIST_VOICE_PROMPT } from "../prompts/receptionist";
 import { resolveChatProvider } from "../providers/config";
 import {
   getAzureChatModels,
@@ -39,29 +40,24 @@ export function getAvailableProvider(): LLMProvider {
   return resolved.provider;
 }
 
-function keepsDraftFacts(draft: string, spoken: string): boolean {
-  const facts = draft.match(/\$\d+(?:\.\d+)?|\d{1,2}:\d{2}|\(\d{3}\)\s*\d{3}-\d{4}|\b(?:Dr\.?\s+[A-Z][a-z]+|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mira)\b/g) ?? [];
-  const said = spoken.toLowerCase();
-  if (!facts.every((fact) => said.includes(fact.toLowerCase()))) return false;
-  if (draft.includes("?") && !spoken.includes("?")) return false;
-  return true;
-}
-
-/** Say the server's draft through the configured chat model. The draft stays if the model drops a fact. */
-export async function phraseClinicReply(draft: string, userMessage: string): Promise<string> {
+/** The chat model writes the reply. Facts are data, not a script to read back. */
+export async function speakFacts(facts: string, userMessage: string): Promise<string> {
+  const brief = facts.trim();
+  if (!brief) return "";
   const resolved = resolveChatProvider();
-  if (!resolved.ok || !draft.trim()) return draft;
+  if (!resolved.ok) return brief;
   try {
     const result = await generateResponse(
-      "You are Mira, MediCare's receptionist. The draft is the only source of facts. Say it in your own words, in one or two short spoken sentences. Keep every name, clock time, date, price, phone number, and question from the draft. Do not add a fact that is not in the draft.",
-      userMessage || "Say the draft.",
-      draft
+      `${RECEPTIONIST_VOICE_PROMPT}\nThe facts below are data. Say them in your own words, in one or two short spoken sentences. Do not read the labels aloud. Do not add a name, time, price, phone number, or appointment that is not in the facts.`,
+      userMessage || "Reply from the facts.",
+      brief
     );
     const spoken = result.response.replace(/\s+/g, " ").trim();
-    if (!spoken || !keepsDraftFacts(draft, spoken)) return draft;
+    if (!spoken) return brief;
+    if (/\b911\b/.test(brief) && !/\b911\b/.test(spoken)) return `${spoken} Call 911.`;
     return spoken;
   } catch {
-    return draft;
+    return brief;
   }
 }
 

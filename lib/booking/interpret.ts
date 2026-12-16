@@ -47,7 +47,7 @@ export type TurnAction =
   | { type: "reschedule" }
   | { type: "waitlist" }
   | { type: "affirm" }
-  | { type: "greeting"; speech: string }
+  | { type: "greeting"; kind: "hello" | "thanks" | "bye" }
   | { type: "scheduling" };
 
 export interface Interpretation {
@@ -273,26 +273,22 @@ function isEmergency(text: string): boolean {
   return /\b(chest pain|can'?t breathe|cannot breathe|suicid|stroke|unconscious|severe bleeding|heart attack|not breathing)\b/i.test(text);
 }
 
-function greetingSpeech(text: string): string | null {
+function greetingKind(text: string): "hello" | "thanks" | "bye" | null {
   const trimmed = text.trim().toLowerCase().replace(/[!.,?]+$/g, "").replace(/\s+/g, " ");
-  if (/^(?:thanks|thank you|thankyou|ok thanks)$/.test(trimmed)) {
-    return "You're welcome. Anything else I can help with?";
-  }
-  if (/^(?:bye|goodbye|good night|see you)$/.test(trimmed)) {
-    return "Take care. The clinic number is 415-555-0123 if you need us.";
-  }
+  if (/^(?:thanks|thank you|thankyou|ok thanks)$/.test(trimmed)) return "thanks";
+  if (/^(?:bye|goodbye|good night|see you)$/.test(trimmed)) return "bye";
   if (/^(?:hi|hello|hey|hiya|howdy|good morning|good afternoon|good evening|namaste|namaskar|salaam|salam|how are you|how's it going|hows it going)(?: there)?$/.test(trimmed)) {
-    return "Hi. I can answer a clinic question or book a visit. What do you need?";
+    return "hello";
   }
   return null;
 }
 
 export function nextMissingQuestion(draft: Draft): string | null {
-  if (draft.ambiguousTime) return "Did you mean morning or afternoon?";
-  if (!draft.date) return "Of course. What day works for you?";
-  if (!draft.time && !draft.timePreference) return "What time should I look for?";
-  if (!draft.visitType) return "Is it a follow-up, a sick visit, or a physical?";
-  if (!draft.patientName) return "What name should I put it under?";
+  if (draft.ambiguousTime) return "Morning or afternoon is still needed.";
+  if (!draft.date) return "A day is still needed.";
+  if (!draft.time && !draft.timePreference) return "A time is still needed.";
+  if (!draft.visitType) return "The visit type is still needed: follow-up, sick visit, or physical.";
+  if (!draft.patientName) return "The patient's name is still needed.";
   return null;
 }
 
@@ -306,7 +302,7 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   if (isEmergency(text)) {
     return { draft: next, action: { type: "emergency" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
-  const greeting = greetingSpeech(text);
+  const greeting = greetingKind(text);
   const bookingStarted = Boolean(
     draft.date ||
       draft.time ||
@@ -321,7 +317,7 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   if (greeting && !bookingStarted) {
     return {
       draft: next,
-      action: { type: "greeting", speech: greeting },
+      action: { type: "greeting", kind: greeting },
       invalidateProposal: false,
       changedDate: false,
       changedTime: false,

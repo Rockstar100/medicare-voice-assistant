@@ -1,16 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 import { emptyDraft, interpret } from "@/lib/booking/interpret";
 import { handlePatientMessage } from "@/lib/booking/service";
-import { EMERGENCY_REPLY } from "@/lib/clinic/catalog";
+import { CLINIC } from "@/lib/clinic/catalog";
 import { getDatabase } from "@/lib/db/client";
 import { prepareDatabase } from "@/lib/db/migrate";
 import { limit, originAllowed, readCookie, sessionCookie, SESSION_COOKIE } from "@/lib/http";
-import { excerptReply, NOT_ENOUGH, searchKnowledge } from "@/lib/rag/grounded";
-import { phraseClinicReply } from "@/lib/rag/llm";
+import { searchKnowledge } from "@/lib/rag/grounded";
+import { speakFacts } from "@/lib/rag/llm";
 import { isSession, requirePermission } from "@/lib/auth/guard";
 import { logError } from "@/lib/security/redact";
 
-const NOT_STORED = "I can answer clinic questions, but I can't confirm an appointment until scheduling storage is connected.";
+const EMERGENCY_FACTS = `Possible emergency.\nTell them to call 911 now.\nAfter-hours phone: ${CLINIC.afterHours}.\nDo not diagnose.\nDo not book a visit.`;
+const NOT_STORED = "Scheduling storage is not connected. Do not confirm an appointment.";
 
 export async function POST(request: NextRequest) {
   const auth = requirePermission(request, "chat");
@@ -39,18 +40,25 @@ export async function POST(request: NextRequest) {
   if (!database) {
     const decision = interpret(emptyDraft(), body.message, new Date());
     if (decision.action.type === "emergency") {
-      return NextResponse.json({ response: EMERGENCY_REPLY, sources: [], card: null, persistence: "not_configured" });
+      return NextResponse.json({ response: await speakFacts(EMERGENCY_FACTS, body.message), sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type === "greeting") {
-      return NextResponse.json({ response: await phraseClinicReply(decision.action.speech, body.message), sources: [], card: null, persistence: "not_configured" });
+      const greeting = decision.action.kind === "bye"
+        ? `They said goodbye. Clinic phone: ${CLINIC.phone}.`
+        : decision.action.kind === "thanks"
+          ? "They said thank you."
+          : "They greeted you. You can answer a clinic question or book a visit.";
+      return NextResponse.json({ response: await speakFacts(greeting, body.message), sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type !== "knowledge") {
-      return NextResponse.json({ response: await phraseClinicReply(NOT_STORED, body.message), sources: [], card: null, persistence: "not_configured" });
+      return NextResponse.json({ response: await speakFacts(NOT_STORED, body.message), sources: [], card: null, persistence: "not_configured" });
     }
     const found = searchKnowledge(body.message);
-    const draft = found.enough ? excerptReply(found.sources, body.message) : NOT_ENOUGH;
+    const notes = found.enough
+      ? `Answer only from these clinic notes.\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
+      : "The clinic notes do not contain an answer. Do not guess.";
     return NextResponse.json({
-      response: await phraseClinicReply(draft, body.message),
+      response: await speakFacts(notes, body.message),
       sources: found.sources,
       card: null,
       persistence: "not_configured",

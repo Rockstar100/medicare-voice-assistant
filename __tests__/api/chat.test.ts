@@ -34,7 +34,7 @@ describe("POST /api/chat without scheduling storage", () => {
     const response = await POST(request);
     const data = await response.json();
     expect(data.persistence).toBe("not_configured");
-    expect(data.response).toMatch(/can't confirm an appointment/);
+    expect(data.response).toMatch(/not connected/);
     expect(data.response).not.toMatch(/you're booked/i);
   });
 

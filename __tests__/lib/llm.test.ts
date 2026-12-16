@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { getAvailableProvider, phraseClinicReply } from "../../lib/rag/llm";
+import { getAvailableProvider, speakFacts } from "../../lib/rag/llm";
 
 describe("LLM Module", () => {
   describe("getAvailableProvider", () => {
@@ -43,9 +43,9 @@ describe("LLM Module", () => {
       expect(getAvailableProvider()).toBe("google");
     });
 
-    it("keeps the clinic draft when no chat model is configured", async () => {
-      const draft = "Okay. Friday at 10:30 AM with Dr. Chen. Shall I book it?";
-      await expect(phraseClinicReply(draft, "book Friday")).resolves.toBe(draft);
+    it("returns the clinic facts when no chat model is configured", async () => {
+      const facts = "Offer, not booked.\nWhen: Friday at 10:30 AM\nDoctor: Dr. Chen";
+      await expect(speakFacts(facts, "book Friday")).resolves.toBe(facts);
     });
 
     it("should throw error if no keys are set", () => {
