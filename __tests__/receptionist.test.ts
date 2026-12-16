@@ -134,6 +134,22 @@ describe("receptionist booking and voice", () => {
     expect(await bookedCount()).toBe(0);
   });
 
+  it("takes 11 as the time instead of showing desk notes", async () => {
+    const started = await say("today");
+    const turn = await say("11", started.sessionId);
+    expect(turn.draft.time).toBe("11:00");
+    expect(turn.draft.date).toBe(started.draft.date);
+    expect(turn.response).toMatch(/visit type/i);
+    expect(turn.response).not.toMatch(/You are Mira|Do not guess|clinic note/i);
+  });
+
+  it("keeps a half-finished booking on the next question", async () => {
+    const started = await say("today");
+    const turn = await say("hmm", started.sessionId);
+    expect(turn.response).toMatch(/time is still needed/i);
+    expect(turn.response).not.toMatch(/You are Mira|Do not guess/);
+  });
+
   it("uses the 11 in the details when they say today", async () => {
     const turn = await handlePatientMessage(db, {
       message: "today",

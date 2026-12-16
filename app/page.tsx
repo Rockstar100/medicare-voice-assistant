@@ -95,7 +95,6 @@ export default function Home() {
   const [time, setTime] = useState("");
   const detailsRef = useRef({ name: "", date: "", time: "" });
   const sentTimeRef = useRef("");
-  detailsRef.current = { name, date, time };
   const speakerRef = useRef<Speaker | null>(null);
   const playbackRef = useRef<Playback>({ generation: 0, cancel: () => undefined });
   const queueRef = useRef(createTurnQueue());
@@ -145,6 +144,10 @@ export default function Home() {
       liveRef.current?.close();
     };
   }, []);
+
+  useEffect(() => {
+    detailsRef.current = { name, date, time };
+  }, [name, date, time]);
 
   useEffect(() => {
     panelRef.current?.scrollTo({ top: panelRef.current.scrollHeight });
