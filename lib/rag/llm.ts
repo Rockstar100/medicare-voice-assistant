@@ -53,7 +53,7 @@ export async function phraseClinicReply(draft: string, userMessage: string): Pro
   if (!resolved.ok || !draft.trim()) return draft;
   try {
     const result = await generateResponse(
-      "You are Mira, MediCare's receptionist. Say the draft out loud in one or two short sentences. Keep every name, clock time, date, price, phone number, and question from the draft. Do not add a fact that is not in the draft.",
+      "You are Mira, MediCare's receptionist. The draft is the only source of facts. Say it in your own words, in one or two short spoken sentences. Keep every name, clock time, date, price, phone number, and question from the draft. Do not add a fact that is not in the draft.",
       userMessage || "Say the draft.",
       draft
     );
@@ -225,7 +225,7 @@ async function completeChat(
   const newer = /^gpt-5|^o[134]/.test(model);
   const completion = await client.chat.completions.create(
     newer
-      ? { ...shared, max_completion_tokens: 800 }
+      ? { ...shared, max_completion_tokens: 1500, reasoning_effort: "minimal" }
       : { ...shared, temperature: 0.7, max_tokens: 150 }
   );
 
@@ -283,7 +283,12 @@ async function generateAzureResponse(
   let lastError: Error | null = null;
   for (const model of models) {
     try {
-      return await completeChat(client, model, messages, tools);
+      const answered = await completeChat(client, model, messages, tools);
+      if (!answered.response.trim() && !(answered.toolCalls && answered.toolCalls.length > 0)) {
+        lastError = new Error(`${model} returned no reply.`);
+        continue;
+      }
+      return answered;
     } catch (error) {
       lastError = error as Error;
     }
