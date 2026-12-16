@@ -2,12 +2,16 @@
 
 import { useEffect, useState } from "react";
 import { AccountBar } from "@/app/components/account-bar";
+import { visitLabel } from "@/lib/clinic/catalog";
+import { spokenOpening } from "@/lib/voice/say";
 
 interface Booking {
   date: string;
   time: string;
   patientName: string;
   reason: string;
+  visitType?: string;
+  doctorName?: string;
   appointmentId: string;
   bookedBy?: string;
 }
@@ -58,15 +62,19 @@ export default function DeskPage() {
           note ? null : <p className="mt-6 text-sm text-stone-600">No appointments yet.</p>
         ) : (
           <ul className="mt-6 divide-y divide-stone-200 overflow-hidden rounded-xl border border-stone-200 bg-white">
-            {bookings.map((booking) => (
-              <li key={booking.appointmentId} className="px-4 py-3 text-sm">
-                <p className="font-medium">
-                  {booking.date} at {booking.time} · {booking.patientName}
-                </p>
-                <p className="text-stone-600">{booking.reason}</p>
-                <p className="mt-1 font-mono text-xs text-stone-500">{booking.appointmentId}</p>
-              </li>
-            ))}
+            {bookings.map((booking) => {
+              const kind = visitLabel(booking.visitType);
+              return (
+                <li key={booking.appointmentId} className="px-4 py-3 text-sm">
+                  <p className="font-medium">{spokenOpening(booking.date, booking.time, booking.doctorName)}</p>
+                  <p className="text-stone-600">
+                    {booking.patientName}
+                    {kind ? ` · ${kind}` : ""}
+                  </p>
+                  <p className="mt-1 font-mono text-xs text-stone-500">{booking.appointmentId}</p>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

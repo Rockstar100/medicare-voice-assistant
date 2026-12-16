@@ -1,6 +1,6 @@
 import fs from "fs";
 import { describe, expect, it } from "vitest";
-import { speakClinicFact } from "../../lib/voice/say";
+import { speakClinicFact, spokenOpening } from "../../lib/voice/say";
 
 function paragraph(file: string, marker: string): string {
   const text = fs.readFileSync(`knowledge-base/${file}`, "utf8");
@@ -27,6 +27,12 @@ describe("spoken clinic facts", () => {
     expect(spoken).toMatch(/^We take Blue Cross Blue Shield/);
     expect(spoken).toMatch(/Kaiser Permanente \(referrals only\)\.$/);
     expect(spoken).not.toMatch(/555/);
+  });
+
+  it("says a visit the way the desk would read it", () => {
+    expect(spokenOpening("2026-12-18", "10:30:00", "Dr. Michael Chen")).toBe(
+      "Friday, December 18 at 10:30 AM with Dr. Michael Chen"
+    );
   });
 
   it("says the address without the heading", () => {
