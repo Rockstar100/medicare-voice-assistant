@@ -17,6 +17,7 @@ import {
   type Draft,
   type ProposalSnapshot,
 } from "./interpret";
+import { normalizeBookingTime } from "./clock";
 
 export type Channel = "text" | "browser" | "live";
 
@@ -49,7 +50,45 @@ export interface TurnInput {
   channel?: Channel;
   idempotencyKey?: string | null;
   bookedBy?: string | null;
+  details?: { patientName?: string | null; date?: string | null; time?: string | null };
   complete?: (instructions: string, user: string) => Promise<string>;
+}
+
+function titleName(value: string): string {
+  return value.replace(/\S+/g, (word) => word.charAt(0).toUpperCase() + word.slice(1));
+}
+
+function applySpokenDetails(draft: Draft, details: TurnInput["details"]): void {
+  if (!details) return;
+  let changed = false;
+  const name = details.patientName?.trim();
+  if (name && titleName(name) !== draft.patientName) {
+    draft.patientName = titleName(name).slice(0, 80);
+    changed = true;
+  }
+  const date = details.date?.trim();
+  if (date && /^\d{4}-\d{2}-\d{2}$/.test(date) && date !== draft.date) {
+    draft.date = date;
+    changed = true;
+  }
+  const rawTime = details.time?.trim();
+  if (rawTime) {
+    const clock = normalizeBookingTime(rawTime);
+    if (clock.time && clock.time !== draft.time) {
+      draft.time = clock.time;
+      draft.timePreference = null;
+      draft.ambiguousTime = null;
+      changed = true;
+    } else if (!clock.time && clock.ambiguous && clock.ambiguous !== draft.ambiguousTime) {
+      draft.time = null;
+      draft.ambiguousTime = clock.ambiguous;
+      changed = true;
+    }
+  }
+  if (changed) {
+    draft.proposal = null;
+    draft.revision += 1;
+  }
 }
 
 const PROPOSAL_MS = 10 * 60 * 1000;
@@ -523,6 +562,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   let draft = created ? emptyDraft() : await loadDraft(db, session.id);
   (draft as Draft & { sessionId: string }).sessionId = session.id;
   await addTranscript(db, session.id, "user", message, now);
+  applySpokenDetails(draft, input.details);
 
   const interpreted = interpret(draft, message, now);
   draft = interpreted.draft;
@@ -1075,9 +1115,14 @@ export async function reviseDraft(
   now = new Date()
 ): Promise<Draft> {
   const draft = await loadDraft(db, sessionId);
-  if (patch.patientName !== undefined) draft.patientName = patch.patientName;
+  if (patch.patientName !== undefined) draft.patientName = patch.patientName ? titleName(patch.patientName.trim()).slice(0, 80) : null;
   if (patch.date !== undefined) draft.date = patch.date;
-  if (patch.time !== undefined) draft.time = patch.time;
+  if (patch.time !== undefined) {
+    const clock = patch.time?.trim() ? normalizeBookingTime(patch.time) : { time: null, ambiguous: null };
+    draft.time = clock.time;
+    draft.ambiguousTime = clock.ambiguous;
+    if (clock.time) draft.timePreference = null;
+  }
   draft.revision += 1;
   draft.proposal = null;
   await supersedeOpen(db, sessionId);

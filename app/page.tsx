@@ -9,6 +9,7 @@ import { interruptPlayback, mayPlay, type Playback } from "@/lib/voice/playback"
 import { commentaryEvent, handleLiveEvent } from "@/lib/voice/live-events";
 import { AccountBar } from "@/app/components/account-bar";
 import { visitLabel } from "@/lib/clinic/catalog";
+import { normalizeBookingTime } from "@/lib/booking/clock";
 import { spokenOpening } from "@/lib/voice/say";
 
 interface Card {
@@ -92,6 +93,9 @@ export default function Home() {
   const [name, setName] = useState("");
   const [date, setDate] = useState("");
   const [time, setTime] = useState("");
+  const detailsRef = useRef({ name: "", date: "", time: "" });
+  const sentTimeRef = useRef("");
+  detailsRef.current = { name, date, time };
   const speakerRef = useRef<Speaker | null>(null);
   const playbackRef = useRef<Playback>({ generation: 0, cancel: () => undefined });
   const queueRef = useRef(createTurnQueue());
@@ -146,6 +150,22 @@ export default function Home() {
     panelRef.current?.scrollTo({ top: panelRef.current.scrollHeight });
   }, [lines, caption, task]);
 
+  useEffect(() => {
+    const clock = normalizeBookingTime(time);
+    const key = clock.time ?? (clock.ambiguous ? `ask:${clock.ambiguous}` : "");
+    if (!key) {
+      if (!time.trim()) sentTimeRef.current = "";
+      return;
+    }
+    if (key === sentTimeRef.current) return;
+    const handle = window.setTimeout(() => {
+      if (sentTimeRef.current === key) return;
+      sentTimeRef.current = key;
+      handlersRef.current(time.trim());
+    }, 600);
+    return () => window.clearTimeout(handle);
+  }, [time]);
+
   const speak = useCallback((text: string) => {
     if (!voiceRepliesRef.current) return;
     const generation = playbackRef.current.generation;
@@ -180,7 +200,11 @@ export default function Home() {
         const response = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: text, channel: health?.voice?.naturalVoice ? "live" : "text" }),
+          body: JSON.stringify({
+            message: text,
+            channel: health?.voice?.naturalVoice ? "live" : "text",
+            details: detailsRef.current,
+          }),
         });
         const data = await response.json();
         if (!response.ok) {
@@ -191,9 +215,15 @@ export default function Home() {
         setLines((current) => [...current, line]);
         if (data.card) setCard(data.card);
         if (data.draft) {
+          if (data.draft.time) sentTimeRef.current = data.draft.time;
           setName(data.draft.patientName || "");
           setDate(data.draft.date || "");
-          setTime(data.draft.time || "");
+          setTime((current) => {
+            const server = data.draft.time || "";
+            if (!current.trim() || current.trim() === server) return server;
+            const local = normalizeBookingTime(current);
+            return local.time === server ? server : current;
+          });
         }
         speak(data.response);
         if (data.card?.status === "booked") loadVisits();
@@ -329,14 +359,11 @@ export default function Home() {
     setConnection("Call ended");
   };
 
-  const saveDraft = async (event: FormEvent) => {
+  const saveDraft = (event: FormEvent) => {
     event.preventDefault();
-    await fetch("/api/booking/draft", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ patientName: name, date, time }),
-    });
-    setCard(null);
+    const text = time.trim() || (name.trim() ? `my name is ${name.trim()}` : date.trim());
+    if (!text) return;
+    handlersRef.current(text);
   };
 
   const showDraft = Boolean(card || name || date || time);
@@ -471,7 +498,7 @@ export default function Home() {
               <input className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2" value={date} onChange={(event) => setDate(event.target.value)} aria-label="Appointment date" />
             </label>
             <label className="text-sm">Time
-              <input className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2" value={time} onChange={(event) => setTime(event.target.value)} aria-label="Appointment time" />
+              <input className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2" value={time} onChange={(event) => setTime(event.target.value)} aria-label="Appointment time" placeholder="11:00" />
             </label>
             <button className="self-end rounded-full bg-stone-900 px-3 py-2 text-sm text-white" type="submit">Update details</button>
           </form>

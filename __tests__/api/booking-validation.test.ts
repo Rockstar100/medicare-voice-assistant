@@ -4,6 +4,13 @@ import { emptyDraft, extractClock, interpret } from "../../lib/booking/interpret
 const NOW = new Date("2026-12-10T20:00:00.000Z");
 
 describe("booking field extraction", () => {
+  it("reads 11 as 11:00 and leaves 2 for morning or afternoon", () => {
+    expect(extractClock("11").time).toBe("11:00");
+    expect(extractClock("today at 11").time).toBe("11:00");
+    expect(extractClock("2").time).toBeNull();
+    expect(extractClock("2").ambiguous).toBe("2");
+  });
+
   it("does not turn a morning preference into 09:00", () => {
     expect(extractClock("tomorrow morning").time).toBeNull();
     expect(extractClock("tomorrow morning").preference).toBe("morning");
