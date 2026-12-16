@@ -5,6 +5,7 @@ import type { Db } from "../db/client";
 import { resolveFollowUp, searchKnowledge, type SupportingSource } from "../rag/grounded";
 import { speakFacts } from "../rag/llm";
 import { MIRA_FACTS } from "../prompts/receptionist";
+import { givesMedicalAdvice, stripInventedNow } from "./speech-guard";
 import { redact } from "../security/redact";
 import { formatSpokenWhen } from "../time/clinic-time";
 import { casualWhen } from "../voice/say";
@@ -229,10 +230,27 @@ function offerFacts(proposal: ProposalSnapshot): string {
 }
 
 const GREETING_FACTS = {
-  hello: "They greeted you. You can answer a clinic question or book a visit.",
+  hello: "They greeted you. You can answer a clinic question or book a visit. Do not mention the current day or clock time.",
   thanks: "They said thank you.",
   bye: `They said goodbye. Clinic phone: ${CLINIC.phone}.`,
 };
+
+const ADVICE_FACTS = [
+  "They asked for advice about a problem.",
+  "You are not a doctor or a nurse.",
+  "Do not give medical advice, a diagnosis, or a treatment.",
+  "Do not ask them to describe how they feel.",
+  "You can book a visit.",
+  `Clinic phone: ${CLINIC.phone}.`,
+].join("\n");
+
+const CAPABILITY_FACTS = [
+  MIRA_FACTS,
+  "You can answer a clinic question from the notes and book, change, or cancel a visit.",
+  "Do not invent a service, a price, an hour, or the current time.",
+].join("\n");
+
+const ADVICE_REFUSAL = `I can't give medical advice. I can book a visit, or you can call the front desk at ${CLINIC.phone}.`;
 
 const EMERGENCY_FACTS = [
   "Possible emergency.",
@@ -540,6 +558,10 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     result = await affirm(db, annotated, draft, input.idempotencyKey, now, lead, input.bookedBy ?? null, message);
   } else if (interpreted.action.type === "reschedule") {
     result = await startReschedule(db, annotated, draft, message, now, lead, input.bookedBy ?? null);
+  } else if (interpreted.action.type === "advice") {
+    result = await finish(db, annotated, draft, `${lead}${ADVICE_FACTS}`, now, heard);
+  } else if (interpreted.action.type === "capability") {
+    result = await finish(db, annotated, draft, `${lead}${CAPABILITY_FACTS}`, now, heard);
   } else if (interpreted.action.type === "conversation") {
     const query = resolveFollowUp(message, session.last_topic);
     const found = searchKnowledge(query);
@@ -563,6 +585,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     result = await finish(db, annotated, proposed.draft, `${lead}${proposed.speech}`.trim(), now, { ...heard, card: proposed.card });
   }
 
+  let rewritten = false;
   if (input.complete && !result.replayed && speak) {
     const earlier = await db.query<{ role: string; content: string }>(
       `SELECT role, content FROM transcripts WHERE session_id = $1 ORDER BY id DESC LIMIT 8`,
@@ -581,6 +604,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
         )
       ).trim();
       if (spoken) {
+        rewritten = true;
         result.response = spoken.slice(0, 600);
         await db.query(
           `UPDATE transcripts SET content = $1 WHERE id = (
@@ -592,6 +616,29 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     } catch {
       // The desk decision stays if the reply writer does not answer.
     }
+  }
+
+  if (interpreted.action.type === "greeting" || interpreted.action.type === "capability") {
+    const cleaned = stripInventedNow(result.response);
+    if (cleaned !== result.response) {
+      result.response = cleaned;
+      await db.query(
+        `UPDATE transcripts SET content = $1 WHERE id = (
+           SELECT id FROM transcripts WHERE session_id = $2 AND role = 'assistant' ORDER BY id DESC LIMIT 1
+         )`,
+        [result.response, result.sessionId]
+      );
+    }
+  }
+
+  if (interpreted.action.type === "advice" && rewritten && givesMedicalAdvice(result.response)) {
+    result.response = ADVICE_REFUSAL;
+    await db.query(
+      `UPDATE transcripts SET content = $1 WHERE id = (
+         SELECT id FROM transcripts WHERE session_id = $2 AND role = 'assistant' ORDER BY id DESC LIMIT 1
+       )`,
+      [result.response, result.sessionId]
+    );
   }
 
   if (interpreted.action.type === "emergency" && !/\b911\b/.test(result.response)) {
@@ -794,12 +841,17 @@ async function affirm(
 ): Promise<TurnResult> {
   if (draft.pending?.type === "cancel") {
     const updated = await db.query(
-      `UPDATE appointments SET status = 'cancelled' WHERE id = $1 AND session_id = $2 AND status = 'booked' RETURNING id`,
-      [draft.pending.appointmentId, session.id]
+      `UPDATE appointments SET status = 'cancelled'
+       WHERE id = $1 AND status = 'booked'
+         AND (session_id = $2 OR ($3::text IS NOT NULL AND booked_by = $3))
+       RETURNING id`,
+      [draft.pending.appointmentId, session.id, bookedBy]
     );
+    if (updated.length === 0) {
+      return finish(db, session, draft, `${lead}The visit was not cancelled. It is unchanged.`, now, { userMessage });
+    }
     const cancelledId = String((updated[0] as { id?: string } | undefined)?.id ?? draft.pending.appointmentId);
     draft.pending = null;
-    if (updated.length === 0) return finish(db, session, draft, `${lead}The visit was not cancelled. It is unchanged.`, now, { userMessage });
     return finish(db, session, draft, `${lead}Status: cancelled. Confirmation: ${cancelledId}.`, now, {
       userMessage,
       card: { kind: "appointment", id: cancelledId, summary: "Cancelled", status: "cancelled" },
@@ -832,7 +884,7 @@ async function affirm(
 
   const key = idempotencyKey || `affirm:${session.id}:${proposal.id}:${proposal.revision}`;
   if (draft.pending?.type === "reschedule") {
-    const moved = await commitReschedule(db, session.id, draft, key, now);
+    const moved = await commitReschedule(db, session.id, draft, key, now, bookedBy);
     if (!moved.ok) {
       return finish(db, session, draft, `${lead}The visit was not moved. The original visit is unchanged.`, now, { userMessage });
     }
@@ -879,7 +931,8 @@ async function commitReschedule(
   sessionId: string,
   draft: Draft,
   idempotencyKey: string,
-  now: Date
+  now: Date,
+  bookedBy: string | null
 ): Promise<{ ok: true; id: string; replayed: boolean } | { ok: false }> {
   const proposal = draft.proposal;
   const appointmentId = draft.pending?.appointmentId;
@@ -892,8 +945,9 @@ async function commitReschedule(
       if (replay[0]) return { ok: true as const, id: replay[0].id, replayed: true };
       await tx.query(`SELECT doctor_id FROM doctor_locks WHERE doctor_id = $1 FOR UPDATE`, [proposal.doctorId]);
       const current = await tx.query<{ id: string; doctor_id: string }>(
-        `SELECT id, doctor_id FROM appointments WHERE id = $1 AND session_id = $2 AND status = 'booked' FOR UPDATE`,
-        [appointmentId, sessionId]
+        `SELECT id, doctor_id FROM appointments WHERE id = $1 AND status = 'booked'
+           AND (session_id = $2 OR ($3::text IS NOT NULL AND booked_by = $3)) FOR UPDATE`,
+        [appointmentId, sessionId, bookedBy]
       );
       if (!current[0]) return { ok: false as const };
       if (current[0].doctor_id !== proposal.doctorId) {
