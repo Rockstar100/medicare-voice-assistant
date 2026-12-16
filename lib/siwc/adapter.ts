@@ -2,6 +2,9 @@ import crypto from "crypto";
 
 export const PLAN_SCOPE = "chatgpt.tokens.use.direct";
 export const AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize";
+export const TOKEN_URL = "https://auth.openai.com/api/accounts/oauth/token";
+export const JWKS_URL = "https://auth.openai.com/.well-known/jwks.json";
+export const ISSUER = "https://auth.openai.com";
 export const RESPONSES_URL = "https://api.openai.com/v1/responses";
 
 const UNSUPPORTED = [
@@ -29,6 +32,18 @@ export interface SiwcAccount {
   accessToken: string;
   refreshToken: string | null;
   expiresAt: string | null;
+  clientId?: string | null;
+}
+
+/** Public signing key from OpenAI's JWKS, including the key id used to verify the token. */
+export interface SigningJwk {
+  kid?: string;
+  kty?: string;
+  n?: string;
+  e?: string;
+  alg?: string;
+  use?: string;
+  [key: string]: unknown;
 }
 
 export interface SiwcAttempt {
@@ -44,7 +59,7 @@ export function evaluateSiwc(env: NodeJS.ProcessEnv, host: string): { available:
     return {
       available: false,
       reason:
-        "ChatGPT plan usage is documented for local open-source hosts. This hosted clinic app is not an approved commercial integration, and publishing the repository does not make a public deployment eligible. Identity sign-in is a separate trial and is not enabled. The clinic API key is not used as a substitute.",
+        "ChatGPT sign-in is off on this public site. It can run on your own computer at 127.0.0.1. Demo sign-in still works, and a ChatGPT token is never used for voice.",
     };
   }
   const hostname = host.replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
@@ -217,16 +232,13 @@ export async function refreshPlanToken(options: {
   if (options.clinicApiKey && options.account.refreshToken === options.clinicApiKey) {
     throw new PlanRequestError("refusing_clinic_key");
   }
-  const response = await options.fetchImpl("https://auth.openai.com/oauth/token", {
+  const response = await options.fetchImpl(TOKEN_URL, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${options.account.refreshToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
       grant_type: "refresh_token",
       refresh_token: options.account.refreshToken,
-      client_id: "dynamic_agent_client",
+      client_id: options.account.clientId || "dynamic_agent_client",
     }),
   });
   if (!response.ok) throw new PlanRequestError("refresh_failed");
@@ -238,6 +250,103 @@ export async function refreshPlanToken(options: {
     ...options.account,
     accessToken: data.access_token,
     expiresAt: data.expires_at ?? options.account.expiresAt,
+  };
+}
+
+export interface ExchangedTokens {
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: string | null;
+  idToken: string;
+  scopes: string[];
+}
+
+/**
+ * Exchanges a loopback authorization code. The issued client id must be an
+ * oaiapp_ id from the callback. The clinic API key is never sent.
+ */
+export async function exchangeAuthorizationCode(options: {
+  code: string;
+  verifier: string;
+  redirectUri: string;
+  clientId: string;
+  fetchImpl?: typeof fetch;
+  clinicApiKey?: string;
+}): Promise<ExchangedTokens> {
+  if (!options.clientId.startsWith("oaiapp_")) throw new PlanRequestError("incomplete_registration");
+  if (options.clinicApiKey && options.code === options.clinicApiKey) throw new PlanRequestError("refusing_clinic_key");
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const response = await fetchImpl(TOKEN_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: options.clientId,
+      code: options.code,
+      code_verifier: options.verifier,
+      redirect_uri: options.redirectUri,
+      resource: "https://api.openai.com/v1",
+    }),
+  });
+  if (!response.ok) throw new PlanRequestError("exchange_failed");
+  const data = (await response.json()) as {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    id_token?: string;
+    scope?: string;
+  };
+  if (!data.access_token || !data.id_token) throw new PlanRequestError("exchange_failed");
+  if (options.clinicApiKey && (data.access_token === options.clinicApiKey || data.refresh_token === options.clinicApiKey)) {
+    throw new PlanRequestError("refusing_clinic_key");
+  }
+  const expiresAt =
+    typeof data.expires_in === "number" ? new Date(Date.now() + data.expires_in * 1000).toISOString() : null;
+  return {
+    accessToken: data.access_token,
+    refreshToken: data.refresh_token ?? null,
+    expiresAt,
+    idToken: data.id_token,
+    scopes: (data.scope ?? "").split(/\s+/).filter(Boolean),
+  };
+}
+
+export function verifyIdToken(
+  token: string,
+  jwk: SigningJwk,
+  expected: { nonce: string; audience: string; now?: Date }
+): { sub: string; email: string | null; name: string | null } {
+  const parts = token.split(".");
+  if (parts.length !== 3) throw new PlanRequestError("invalid_id_token");
+  const [encodedHeader, encodedPayload, encodedSignature] = parts;
+  let header: { alg?: string };
+  let claims: { iss?: string; aud?: string | string[]; nonce?: string; exp?: number; sub?: string; email?: string; name?: string };
+  try {
+    header = JSON.parse(Buffer.from(encodedHeader, "base64url").toString("utf8"));
+    claims = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
+  } catch {
+    throw new PlanRequestError("invalid_id_token");
+  }
+  if (header.alg !== "RS256") throw new PlanRequestError("invalid_id_token");
+  const key = crypto.createPublicKey({ key: jwk, format: "jwk" });
+  const valid = crypto.verify(
+    "RSA-SHA256",
+    Buffer.from(`${encodedHeader}.${encodedPayload}`),
+    key,
+    Buffer.from(encodedSignature, "base64url")
+  );
+  if (!valid) throw new PlanRequestError("invalid_id_token");
+  const audience = claims.aud;
+  const audienceOk = audience === expected.audience || (Array.isArray(audience) && audience.includes(expected.audience));
+  const now = expected.now ?? new Date();
+  if (claims.iss !== ISSUER || !audienceOk || claims.nonce !== expected.nonce) throw new PlanRequestError("invalid_id_token");
+  if (typeof claims.exp !== "number" || claims.exp * 1000 <= now.getTime() || !claims.sub) {
+    throw new PlanRequestError("invalid_id_token");
+  }
+  return {
+    sub: claims.sub,
+    email: typeof claims.email === "string" ? claims.email : null,
+    name: typeof claims.name === "string" ? claims.name : null,
   };
 }
 

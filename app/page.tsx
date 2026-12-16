@@ -52,6 +52,25 @@ function subscribe() {
   return () => {};
 }
 
+function setupCopy(health: Health | null) {
+  const chat =
+    health?.chat?.status === "not_configured"
+      ? "Chat is off until a clinic key is saved."
+      : health?.chat?.status === "configured_unverified"
+        ? "A clinic chat key is saved. This page has not proven a live answer from it."
+        : health?.chat?.message || health?.chat?.label || "Checking chat.";
+  const voice = health?.voice?.naturalVoice
+    ? "Natural voice is saved. A live call has not been proven from this page."
+    : health?.voice?.provider === "browser" || !health?.voice?.provider
+      ? "Spoken replies use this browser, in English."
+      : health.voice.message || health.voice.label || "Checking voice.";
+  const booking =
+    health?.booking?.status === "not_configured"
+      ? "Visits cannot be saved until scheduling storage is on."
+      : "Scheduling storage is on, so a visit can be saved.";
+  return { chat, voice, booking };
+}
+
 function browserSpeech(): boolean {
   const w = window as Window & { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
@@ -324,6 +343,7 @@ export default function Home() {
   };
 
   const showDraft = Boolean(card || name || date || time);
+  const setup = setupCopy(health);
 
   return (
     <main className="min-h-screen bg-[#f3efe6] text-stone-900">
@@ -349,14 +369,14 @@ export default function Home() {
         </p>
 
         <details className="mt-3 text-sm text-stone-600">
-          <summary className="cursor-pointer">Setup, not a live connection</summary>
-          <dl className="mt-2 grid gap-1 sm:grid-cols-2">
-            <div>Chat: {health?.chat?.label || health?.chat?.message || "Checking"}</div>
-            <div>Voice: {health?.voice?.label || "Checking"}</div>
-            <div>Booking storage: {health?.booking?.status === "not_configured" ? "Not configured" : "Configured, not verified"}</div>
-            <div>{health?.costEstimate}</div>
-          </dl>
-          {health?.siwc?.reason && <p className="mt-2">{health.siwc.reason}</p>}
+          <summary className="cursor-pointer">What this clinic can do</summary>
+          <div className="mt-2 space-y-1">
+            <p>{setup.chat}</p>
+            <p>{setup.voice}</p>
+            <p>{setup.booking}</p>
+            {health?.costEstimate && <p>{health.costEstimate}</p>}
+            {health?.siwc?.reason && <p>{health.siwc.reason}</p>}
+          </div>
         </details>
 
         <section className="mt-4 flex h-[32rem] flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm">
@@ -423,7 +443,8 @@ export default function Home() {
         {visits.length > 0 && (
           <section className="mt-4 rounded-2xl border border-stone-200 bg-white p-4" aria-live="polite">
             <h2 className="font-semibold">Your visits</h2>
-            <ul className="mt-2 space-y-2">
+            <p className="mt-1 text-sm text-stone-600">Change asks for a new day. Cancel asks you to confirm before anything is removed.</p>
+            <ul className="mt-2 space-y-3">
               {visits.map((visit) => (
                 <li key={visit.appointmentId}>
                   <p>{spokenOpening(visit.date, visit.time, visit.doctorName)}</p>
@@ -431,6 +452,14 @@ export default function Home() {
                     {visit.patientName}
                     {visitLabel(visit.visitType) ? ` · ${visitLabel(visit.visitType)}` : ""}
                   </p>
+                  <div className="mt-1 flex gap-2">
+                    <button type="button" className="rounded-full border border-stone-300 px-3 py-1 text-sm" onClick={() => handlersRef.current(`change my appointment ${visit.appointmentId}`)}>
+                      Change
+                    </button>
+                    <button type="button" className="rounded-full border border-stone-300 px-3 py-1 text-sm" onClick={() => handlersRef.current(`cancel my appointment ${visit.appointmentId}`)}>
+                      Cancel
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>

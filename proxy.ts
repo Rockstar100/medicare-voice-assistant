@@ -9,7 +9,10 @@ function isPublic(pathname: string): boolean {
     pathname === "/api/auth/login" ||
     pathname === "/api/health" ||
     pathname === "/api/warmup" ||
-    pathname === "/api/jobs/notifications"
+    pathname === "/api/jobs/notifications" ||
+    pathname === "/api/siwc/start" ||
+    pathname === "/api/siwc/status" ||
+    pathname === "/api/siwc/callback"
   );
 }
 

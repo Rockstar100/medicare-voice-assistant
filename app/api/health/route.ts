@@ -38,6 +38,6 @@ export async function GET(request: Request) {
     booking: databaseUrl() ? { status: "configured_unverified" } : { status: "not_configured" },
     siwc,
     estimatedLiveUsdPerMinute: price,
-    costEstimate: price === null ? "Set OPENAI_LIVE_USD_PER_MINUTE to show a configured estimate." : `Configured estimate: $${price} per live minute.`,
+    costEstimate: price === null ? "No live-minute price is set, so a cost is not shown." : `The saved live-voice estimate is $${price} per minute.`,
   });
 }

@@ -7,6 +7,6 @@ export async function GET(request: Request) {
   return NextResponse.json({
     ...capabilityReport(process.env, host),
     available: decision.available,
-    button: false,
+    button: decision.available,
   });
 }

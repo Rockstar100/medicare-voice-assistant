@@ -8,8 +8,8 @@ A configured key is `configured_unverified`. Health does not call it connected. 
 | Embeddings | `EMBEDDING_PROVIDER` | Indexes are keyed by model and dimension. A different model is not mixed in. |
 | Voice | `VOICE_PROVIDER=live` or `browser` | Unset stays on the labeled browser fallback even if an OpenAI key exists. |
 | GPT-Live | Server `OPENAI_API_KEY` at `POST /v1/live/sessions` | The browser receives only the SDP answer. Realtime events are not sent. |
-| ChatGPT identity | Not connected | Not implemented as a patient login. |
-| ChatGPT plan text | `CHATGPT_PLAN_USAGE=local` and host `127.0.0.1` and not Vercel | Off on this hosted app. The clinic API key is never a fallback. |
+| ChatGPT identity | Loopback only: `CHATGPT_PLAN_USAGE=local`, `SIWC_ENCRYPTION_KEY`, and `http://127.0.0.1` | The login page shows Continue with ChatGPT only when those checks pass. The callback signs the person in as a patient. |
+| ChatGPT plan text | Same local checks, plus the granted scope `chatgpt.tokens.use.direct` | Off on this hosted app. The clinic API key is never a fallback, and plan tokens are not used for voice. |
 | Plan voice, transcription, speech, embeddings | Not available | Plan tokens are not used for those APIs. |
 | Booking storage | `DATABASE_URL` | Empty means "not configured". Memory is not a successful booking. |
 | Email, SMS, WhatsApp | `NOTIFY_*_URL` | `accepted` only after that URL accepts the send. Otherwise `not_configured`. |
@@ -21,4 +21,4 @@ Statuses: `not_configured`, `configured_unverified`, `verified`, `invalid_creden
 
 Placeholder values that contain `...`, or the exact words `changeme`, `placeholder`, `your-key`, `insert-key`, `todo`, `xxx`, `sk-`, or `aiza`, are `invalid_credential`.
 
-Hosted ChatGPT plan usage is not available. OpenAI's open-source plan flow is for a local client. A public deployment needs a separate commercial approval. Publishing this repository does not make the Vercel demo eligible. There is no OAuth button on the hosted app.
+Hosted ChatGPT plan usage is not available. OpenAI's open-source plan flow is for a local client on `http://127.0.0.1`. A public deployment needs a separate commercial approval and an issued client before a hosted button can exist. Publishing this repository does not make the Vercel demo eligible, so the hosted login page explains that instead of showing a button. To change a visit after it is booked, use Change on Your visits, or tell Mira "change my appointment" and the new day. Cancel asks for yes before the visit is removed.

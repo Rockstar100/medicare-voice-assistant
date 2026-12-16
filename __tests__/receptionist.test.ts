@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { createSign, generateKeyPairSync } from "crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import os from "os";
@@ -22,9 +23,11 @@ import {
   callbackError,
   capabilityReport,
   evaluateSiwc,
+  exchangeAuthorizationCode,
   memoryTokenStore,
   refreshPlanToken,
   sendPlanText,
+  verifyIdToken,
   type SiwcAccount,
 } from "../lib/siwc/adapter";
 import { applyModelToolCalls } from "../lib/tools/apply";
@@ -45,13 +48,14 @@ async function bookedCount(): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
-async function say(message: string, sessionId?: string, key?: string | null, now = NOW) {
+async function say(message: string, sessionId?: string, key?: string | null, now = NOW, bookedBy?: string) {
   return handlePatientMessage(db, {
     sessionId,
     message,
     now,
     idempotencyKey: key,
     channel: "text",
+    bookedBy,
   });
 }
 
@@ -88,6 +92,16 @@ describe("receptionist booking and voice", () => {
     delete process.env.NOTIFY_SMS_URL;
     delete process.env.NOTIFY_WHATSAPP_URL;
     delete process.env.DATABASE_URL;
+  });
+
+  it("can change a visit from a later conversation on the same account", async () => {
+    const offered = await say(CHEN, undefined, null, NOW, "usr_patient");
+    const booked = await say("yes", offered.sessionId, null, NOW, "usr_patient");
+    expect(booked.card?.id).toMatch(/^APT-/);
+    const moved = await say(`change my appointment ${booked.card?.id}`, undefined, null, NOW, "usr_patient");
+    expect(moved.sessionId).not.toBe(booked.sessionId);
+    expect(moved.response).toMatch(/What day and time should I move it to/);
+    expect(await bookedCount()).toBe(1);
   });
 
   it("answers a greeting without starting a booking", async () => {
@@ -495,6 +509,52 @@ describe("receptionist booking and voice", () => {
       refreshPlanToken({ account: { ...account, expiresAt: null }, fetchImpl: refreshFetch as unknown as typeof fetch, clinicApiKey: "sk-clinic" })
     ).rejects.toThrow(/refresh_failed/);
     expect(JSON.stringify(refreshFetch.mock.calls)).not.toContain("sk-clinic");
+
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const jwk = publicKey.export({ format: "jwk" });
+    const nonce = "nonce-1";
+    const audience = "oaiapp_test";
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", kid: "test" })).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({
+      iss: "https://auth.openai.com",
+      aud: audience,
+      nonce,
+      exp: Math.floor(NOW.getTime() / 1000) + 600,
+      sub: "chatgpt-user",
+      email: "person@example.com",
+      name: "Person Example",
+    })).toString("base64url");
+    const signature = createSign("RSA-SHA256").update(`${header}.${payload}`).sign(privateKey).toString("base64url");
+    const idToken = `${header}.${payload}.${signature}`;
+    expect(verifyIdToken(idToken, jwk, { nonce, audience, now: NOW }).sub).toBe("chatgpt-user");
+    expect(() => verifyIdToken(idToken, jwk, { nonce: "other", audience, now: NOW })).toThrow(/invalid_id_token/);
+
+    const exchangeFetch = vi.fn(async () => Response.json({
+      access_token: "plan-access",
+      refresh_token: "plan-refresh",
+      expires_in: 3600,
+      id_token: idToken,
+      scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
+    }));
+    await expect(exchangeAuthorizationCode({
+      code: "code-1",
+      verifier: "verifier",
+      redirectUri: "http://127.0.0.1:3000/api/siwc/callback",
+      clientId: "dynamic_agent_client",
+      fetchImpl: exchangeFetch as unknown as typeof fetch,
+    })).rejects.toThrow(/incomplete_registration/);
+    expect(exchangeFetch).not.toHaveBeenCalled();
+    const exchanged = await exchangeAuthorizationCode({
+      code: "code-1",
+      verifier: "verifier",
+      redirectUri: "http://127.0.0.1:3000/api/siwc/callback",
+      clientId: audience,
+      fetchImpl: exchangeFetch as unknown as typeof fetch,
+      clinicApiKey: "sk-clinic",
+    });
+    expect(exchanged.accessToken).toBe("plan-access");
+    expect(exchanged.scopes).toContain("chatgpt.tokens.use.direct");
+    expect(JSON.stringify(exchangeFetch.mock.calls)).not.toContain("sk-clinic");
 
     expect(callbackError(new URLSearchParams("error=access_denied&state=abc"), { state: "abc", nonce: "n", verifier: "v", redirectUri: "http://127.0.0.1:3000/api/siwc/callback", createdAt: 0 })).toBe("access_denied");
     expect(callbackError(new URLSearchParams("code=1&state=nope"), { state: "abc", nonce: "n", verifier: "v", redirectUri: "http://127.0.0.1:3000/api/siwc/callback", createdAt: 0 })).toBe("state_mismatch");
