@@ -7,6 +7,7 @@ import { prepareDatabase } from "@/lib/db/migrate";
 import { limit, originAllowed, readCookie, sessionCookie, SESSION_COOKIE } from "@/lib/http";
 import { searchKnowledge } from "@/lib/rag/grounded";
 import { speakFacts } from "@/lib/rag/llm";
+import { MIRA_FACTS } from "@/lib/prompts/receptionist";
 import { isSession, requirePermission } from "@/lib/auth/guard";
 import { logError } from "@/lib/security/redact";
 
@@ -51,6 +52,18 @@ export async function POST(request: NextRequest) {
           ? "They said thank you."
           : "They greeted you. You can answer a clinic question or book a visit.";
       return NextResponse.json({ response: await speakFacts(greeting, body.message), sources: [], card: null, persistence: "not_configured" });
+    }
+    if (decision.action.type === "conversation") {
+      const found = searchKnowledge(body.message);
+      const notes = found.enough
+        ? `Clinic notes:\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
+        : "No clinic note matches this. Do not guess a price, hour, address, or policy.";
+      return NextResponse.json({
+        response: await speakFacts(`${MIRA_FACTS}\nNo visit is in progress.\n${notes}`, body.message),
+        sources: found.sources,
+        card: null,
+        persistence: "not_configured",
+      });
     }
     if (decision.action.type !== "knowledge") {
       return NextResponse.json({ response: await speakFacts(NOT_STORED, body.message), sources: [], card: null, persistence: "not_configured" });

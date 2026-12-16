@@ -104,6 +104,15 @@ describe("receptionist booking and voice", () => {
     expect(await bookedCount()).toBe(1);
   });
 
+  it("answers who Mira is without starting a booking", async () => {
+    const turn = await say("are u ai");
+    expect(turn.draft.date).toBeNull();
+    expect(turn.card).toBeNull();
+    expect(turn.response).toMatch(/AI receptionist/);
+    expect(turn.response).not.toMatch(/day is still needed/);
+    expect(await bookedCount()).toBe(0);
+  });
+
   it("answers a greeting without starting a booking", async () => {
     const turn = await say("hi");
     expect(turn.response).toMatch(/clinic question or book a visit/);

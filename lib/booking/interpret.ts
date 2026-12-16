@@ -48,6 +48,7 @@ export type TurnAction =
   | { type: "waitlist" }
   | { type: "affirm" }
   | { type: "greeting"; kind: "hello" | "thanks" | "bye" }
+  | { type: "conversation" }
   | { type: "scheduling" };
 
 export interface Interpretation {
@@ -264,9 +265,17 @@ export function extractClock(text: string): { time: string | null; ambiguous: st
 
 function isClinicQuestion(text: string): boolean {
   const lower = text.toLowerCase();
-  const asks = /\b(what|when|where|who|how|do you|are you|can you|price|cost|insurance|hours|policy|located|address|accept)\b/.test(lower);
+  const clinic = /\b(price|cost|insurance|hours|open|closed|policy|located|address|accept|phone|parking|doctor|physician|fee)\b/.test(lower);
   const acts = /\b(book|schedule me|appointment for|reschedule|cancel my|i want to come|i need to come)\b/.test(lower);
-  return asks && !acts;
+  return clinic && !acts;
+}
+
+function isAboutMira(text: string): boolean {
+  return /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\b|\b(?:ai|bot|robot|human|real person|mira)\b|\byour name\b/i.test(text);
+}
+
+function mentionsBooking(text: string): boolean {
+  return /\b(book|appointment|schedule|visit|come in|see (?:a |the )?doctor)\b/i.test(text);
 }
 
 function isEmergency(text: string): boolean {
@@ -325,6 +334,12 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   }
   if (isClinicQuestion(text)) {
     return { draft: next, action: { type: "knowledge" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  if (isAboutMira(text)) {
+    return { draft: next, action: { type: "conversation" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  if (/\b(?:what|how) about\b/i.test(text) && !mentionsBooking(text)) {
+    return { draft: next, action: { type: "conversation" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
   const date = extractDate(text, now);
   const clock = extractClock(text);
@@ -393,6 +408,11 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   }
   if (isAffirmative(text) && !schedulingChange) {
     return { draft: next, action: { type: "affirm" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+
+  const slotSignal = Boolean(date || clock.time || clock.preference || clock.ambiguous || name || phone || doctorId || visitType);
+  if (!slotSignal && !mentionsBooking(text)) {
+    return { draft: next, action: { type: "conversation" }, invalidateProposal: false, changedDate, changedTime };
   }
 
   return {

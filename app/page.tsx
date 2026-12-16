@@ -40,7 +40,7 @@ interface Visit {
 }
 
 interface Health {
-  chat?: { label?: string; status?: string; message?: string };
+  chat?: { provider?: string; model?: string; label?: string; status?: string; message?: string };
   voice?: { provider?: string; label?: string; naturalVoice?: boolean; message?: string };
   booking?: { status?: string };
   costEstimate?: string;
@@ -55,8 +55,8 @@ function setupCopy(health: Health | null) {
   const chat =
     health?.chat?.status === "not_configured"
       ? "Chat is off until a clinic key is saved."
-      : health?.chat?.status === "configured_unverified"
-        ? "A clinic chat key is saved. This page has not proven a live answer from it."
+      : health?.chat?.provider
+        ? `Replies are written by ${health.chat.provider}${health.chat.model ? ` (${health.chat.model})` : ""}.`
         : health?.chat?.message || health?.chat?.label || "Checking chat.";
   const voice = health?.voice?.naturalVoice
     ? "Natural voice is saved. A live call has not been proven from this page."

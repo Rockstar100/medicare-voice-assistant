@@ -4,6 +4,7 @@ import { getClinicTimezone } from "../clinic-schedule";
 import type { Db } from "../db/client";
 import { resolveFollowUp, searchKnowledge, type SupportingSource } from "../rag/grounded";
 import { speakFacts } from "../rag/llm";
+import { MIRA_FACTS } from "../prompts/receptionist";
 import { redact } from "../security/redact";
 import { formatSpokenWhen } from "../time/clinic-time";
 import { casualWhen } from "../voice/say";
@@ -522,6 +523,20 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     result = await affirm(db, annotated, draft, input.idempotencyKey, now, lead, input.bookedBy ?? null, message);
   } else if (interpreted.action.type === "reschedule") {
     result = await startReschedule(db, annotated, draft, message, now, lead, input.bookedBy ?? null);
+  } else if (interpreted.action.type === "conversation") {
+    const query = resolveFollowUp(message, session.last_topic);
+    const found = searchKnowledge(query);
+    if (found.enough) annotated.last_topic = query.slice(0, 160);
+    const notes = found.enough
+      ? `Clinic notes:\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
+      : "No clinic note matches this. Do not guess a price, hour, address, or policy.";
+    const progress = draft.date || draft.proposal
+      ? `A booking is in progress and is not confirmed. Day: ${draft.date ?? "not set"}. Time: ${draft.time ?? "not set"}.`
+      : "No visit is in progress.";
+    result = await finish(db, annotated, draft, `${lead}${MIRA_FACTS}\n${progress}\n${notes}`, now, {
+      ...heard,
+      sources: found.enough ? found.sources : [],
+    });
   } else if (interpreted.action.type === "greeting") {
     result = await finish(db, annotated, draft, `${lead}${GREETING_FACTS[interpreted.action.kind]}`, now, heard);
   } else {
