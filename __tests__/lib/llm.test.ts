@@ -45,7 +45,7 @@ describe("LLM Module", () => {
 
     it("should throw error if no keys are set", () => {
       expect(() => getAvailableProvider()).toThrow(
-        "No chat provider is configured. Set OPENAI_API_KEY, GOOGLE_API_KEY, or the Azure OpenAI settings."
+        "No chat provider is configured. Set OPENAI_API_KEY, GOOGLE_API_KEY, Azure OpenAI, or Llama."
       );
     });
   });

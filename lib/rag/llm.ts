@@ -1,6 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
-import { resolveChatProvider } from "../providers/config";
+import { llamaBaseUrl, llamaModel, resolveChatProvider } from "../providers/config";
 import {
   getAzureChatModels,
   getGoogleFallbackModel,
@@ -8,7 +8,7 @@ import {
   getOpenAIModel,
 } from "./models";
 
-export type LLMProvider = "openai" | "google" | "azure";
+export type LLMProvider = "openai" | "google" | "azure" | "llama";
 
 interface Tool {
   type: string;
@@ -86,7 +86,9 @@ export async function generateResponse(
         ? generateGoogleResponse(systemPrompt, userMessage, context, tools, conversationHistory)
         : provider === "azure"
           ? generateAzureResponse(systemPrompt, userMessage, context, tools, conversationHistory)
-          : generateOpenAIResponse(systemPrompt, userMessage, context, tools, conversationHistory);
+          : provider === "llama"
+            ? generateLlamaResponse(systemPrompt, userMessage, context, tools, conversationHistory)
+            : generateOpenAIResponse(systemPrompt, userMessage, context, tools, conversationHistory);
 
       return await withTimeout(generatePromise, timeoutMs);
     } catch (error) {
@@ -263,6 +265,24 @@ async function generateAzureResponse(
     }
   }
   throw lastError || new Error("Azure chat did not answer.");
+}
+
+async function generateLlamaResponse(
+  systemPrompt: string,
+  userMessage: string,
+  context: string,
+  tools?: Tool[],
+  conversationHistory?: Message[]
+): Promise<{ response: string; toolCalls?: ToolCall[] }> {
+  const baseURL = llamaBaseUrl();
+  if (!baseURL) throw new Error("LLAMA_BASE_URL must be an https Llama endpoint, or http://127.0.0.1 for a local server.");
+  const client = new OpenAI({ apiKey: providerKey(), baseURL });
+  return completeChat(
+    client,
+    llamaModel(),
+    chatMessages(systemPrompt, userMessage, context, conversationHistory),
+    tools
+  );
 }
 
 async function generateGoogleResponseWithModel(

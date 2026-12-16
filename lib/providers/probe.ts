@@ -1,4 +1,4 @@
-import { classifyUpstreamFailure, type ChatProvider, type ProviderStatus } from "./config";
+import { classifyUpstreamFailure, llamaBaseUrl, llamaModel, type ChatProvider, type ProviderStatus } from "./config";
 import { getGoogleModel, getOpenAIEmbeddingModel, getOpenAIModel } from "../rag/models";
 
 export async function probeProvider(options: {
@@ -24,7 +24,10 @@ export async function probeProvider(options: {
       const body = await response.text();
       return response.ok ? "verified" : classifyUpstreamFailure(response.status, body);
     }
-    const response = await fetchImpl(`https://api.openai.com/v1/models/${encodeURIComponent(model)}`, {
+    const base = options.provider === "llama" ? llamaBaseUrl() : "https://api.openai.com/v1";
+    const probed = options.provider === "llama" ? llamaModel() : model;
+    if (!base) return "invalid_credential";
+    const response = await fetchImpl(`${base}/models/${encodeURIComponent(probed)}`, {
       headers: { Authorization: `Bearer ${options.credential}` },
     });
     const body = await response.text();

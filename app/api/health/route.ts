@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { databaseUrl } from "@/lib/db/client";
 import {
   azureChatModels,
+  llamaModel,
   livePricePerMinute,
   resolveChatProvider,
   resolveEmbeddingProvider,
@@ -29,6 +30,7 @@ export async function GET(request: Request) {
           status: "configured_unverified",
           label: statusLabel("configured_unverified"),
           ...(chat.provider === "azure" ? { model: azureChatModels()[0] } : {}),
+          ...(chat.provider === "llama" ? { model: llamaModel() } : {}),
         }
       : { status: chat.status, label: statusLabel(chat.status), message: chat.message },
     embeddings: embeddings.ok
