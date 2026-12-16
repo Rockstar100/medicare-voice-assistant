@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAllAvailableSlots, bookSlot, isSlotAvailable } from "@/lib/appointment-slots";
+import { isSession, requirePermission } from "@/lib/auth/guard";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const RATE_LIMIT = { name: "appointment", limit: 10, windowMs: 60_000 };
 
 export async function GET(request: NextRequest) {
+  const auth = requirePermission(request, "book");
+  if (!isSession(auth)) return auth;
+
   const limit = checkRateLimit(request, { ...RATE_LIMIT, name: "appointment-list", limit: 60 });
   if (!limit.allowed) {
     return tooManyRequests(limit.retryAfterSeconds);
@@ -16,6 +20,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = requirePermission(request, "book");
+  if (!isSession(auth)) return auth;
+
   const limit = checkRateLimit(request, RATE_LIMIT);
   if (!limit.allowed) {
     return tooManyRequests(limit.retryAfterSeconds);
@@ -38,7 +45,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const result = bookSlot(date, time, patientName, reason);
+    const result = bookSlot(date, time, patientName, reason, auth.userId);
 
     if (!result.success) {
       return NextResponse.json(

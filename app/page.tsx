@@ -9,6 +9,7 @@ import {
   speechErrorDisablesVoice,
   type Speaker,
 } from "@/lib/speech";
+import { AccountBar } from "@/app/components/account-bar";
 import { AppointmentCard, type AppointmentData } from "@/app/components/appointment-card";
 
 interface Message {
@@ -464,6 +465,7 @@ export default function Home() {
       </a>
       <div className="mx-auto max-w-3xl">
         <header className="mb-6">
+          <AccountBar />
           <p className="text-sm font-medium text-stone-500">MediCare Clinic</p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight text-stone-950 md:text-4xl">
             MediCare Voice Assistant

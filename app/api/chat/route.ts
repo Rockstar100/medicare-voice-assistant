@@ -16,6 +16,7 @@ import { applyBookingTurn, toolMatchesDraft, type BookingProposal, type BookingS
 import { getBookingState, saveBookingState } from "@/lib/booking-sessions";
 import { formatBookedSlot } from "@/lib/format-slot";
 import { CLINIC_TIMEZONE } from "@/lib/clinic-schedule";
+import { isSession, requirePermission } from "@/lib/auth/guard";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 const RATE_LIMIT = { name: "chat", limit: 20, windowMs: 60_000 };
@@ -169,6 +170,9 @@ function offerSentence(proposal: BookingProposal): string {
 }
 
 export async function POST(request: NextRequest) {
+  const auth = requirePermission(request, "chat");
+  if (!isSession(auth)) return auth;
+
   const limit = checkRateLimit(request, RATE_LIMIT);
   if (!limit.allowed) {
     return tooManyRequests(limit.retryAfterSeconds);
@@ -209,7 +213,13 @@ export async function POST(request: NextRequest) {
             actionTaken: null,
           });
         }
-        const booked = bookSlot(proposal.date, proposal.time, proposal.patientName, proposal.reason);
+        const booked = bookSlot(
+          proposal.date,
+          proposal.time,
+          proposal.patientName,
+          proposal.reason,
+          auth.userId
+        );
         if (!booked.success || !booked.appointmentId) {
           return jsonWithSession(sessionId, {
             response: "I could not confirm that booking. What day would work instead?",

@@ -214,6 +214,10 @@ test.describe("MediCare Voice Assistant E2E", () => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (window as any).SpeechSynthesisUtterance = MockSpeechSynthesisUtterance;
     });
+
+    await page.goto("/login");
+    await page.getByRole("button", { name: /Talk to Mira and book a visit/ }).click();
+    await expect(page.getByRole("heading", { name: "MediCare Voice Assistant" })).toBeVisible();
   });
 
   test("should load page and show connected status", async ({ page }) => {
