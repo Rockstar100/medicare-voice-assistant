@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Mic, MicOff, PhoneOff, Square, Volume2, VolumeX } from "lucide-react";
+import { Mic, MicOff, PhoneOff, Square } from "lucide-react";
 import { describeMicError, describeSpeechError, speechErrorDisablesVoice, createSpeaker, type Speaker } from "@/lib/speech";
 import { createRecognitionBinding, type RecognitionLike } from "@/lib/voice/recognition";
 import { createTurnQueue } from "@/lib/voice/turn-queue";
@@ -298,99 +298,123 @@ export default function Home() {
     setCard(null);
   };
 
+  const showDraft = Boolean(card || name || date || time);
+
   return (
-    <main className="min-h-full bg-stone-50 text-stone-900">
-      <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-4 py-6">
-        <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-950">
+    <main className="min-h-screen bg-[#f3efe6] text-stone-900">
+      <div className="mx-auto flex min-h-screen w-full max-w-3xl flex-col px-4 py-6 md:py-10">
+        <p className="text-sm text-stone-500">
           Fictional clinic demo. Not for real patients. This product is not HIPAA compliant.
         </p>
-        <header className="mt-4 flex items-end justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold">MediCare reception</h1>
-            <p className="text-sm text-stone-600">Mira, the clinic&apos;s AI receptionist</p>
-          </div>
-          <p className="text-right text-sm" aria-live="polite">
-            {connection}
-            {task ? ` · ${task}` : ""}
-            {speaking ? " · Speaking" : ""}
+        <header className="mt-4">
+          <p className="text-sm font-medium tracking-wide text-teal-900">MediCare Clinic</p>
+          <h1 className="mt-1 text-4xl font-semibold tracking-tight text-stone-950">Reception</h1>
+          <p className="mt-2 max-w-xl text-base text-stone-600">
+            Mira is the clinic&apos;s AI receptionist. She can take questions about hours, insurance,
+            and appointments. She is not a doctor or a nurse.
           </p>
         </header>
-        <dl className="mt-3 grid gap-1 text-xs text-stone-600 sm:grid-cols-2">
-          <div>Chat: {health?.chat?.label || health?.chat?.message || "Checking"}</div>
-          <div>Voice: {health?.voice?.label || "Checking"}{health?.voice?.naturalVoice ? "" : " · fallback"}</div>
-          <div>Booking storage: {health?.booking?.status === "not_configured" ? "Not configured" : "Configured, not verified"}</div>
-          <div>{health?.costEstimate}</div>
-        </dl>
-        {health?.siwc?.reason && <p className="mt-2 text-xs text-stone-500">{health.siwc.reason}</p>}
 
-        <div ref={panelRef} className="mt-4 flex-1 space-y-3 overflow-y-auto rounded-lg border border-stone-200 bg-white p-4" aria-live="polite">
-          {lines.map((line, index) => (
-            <article key={`${line.role}-${index}`} className={line.role === "user" ? "text-right" : "text-left"}>
-              <p className="text-xs uppercase tracking-wide text-stone-500">{line.role === "user" ? "You" : "Mira"}</p>
-              <p className="whitespace-pre-wrap">{line.content}</p>
-              {line.sources && line.sources.length > 0 && (
-                <ul className="mt-1 text-xs text-stone-500">
-                  {line.sources.map((source, sourceIndex) => (
-                    <li key={`${source.sourceId}-${sourceIndex}`}>{source.sourceId}: {source.excerpt}</li>
-                  ))}
-                </ul>
-              )}
-            </article>
-          ))}
-          {caption && <p className="text-sm text-stone-500">Hearing: {caption}</p>}
-          {speaking && <p className="text-sm text-stone-700">Speaking</p>}
-        </div>
+        <p className="mt-4 flex flex-wrap gap-2 text-sm" aria-live="polite">
+          <span className="rounded-full bg-white px-3 py-1 text-stone-700 ring-1 ring-stone-200">{connection}</span>
+          {task && <span className="rounded-full bg-white px-3 py-1 text-stone-700 ring-1 ring-stone-200">{task}</span>}
+          {listening && <span className="rounded-full bg-teal-800 px-3 py-1 text-white">Listening</span>}
+          {speaking && <span className="rounded-full bg-teal-800 px-3 py-1 text-white">Speaking</span>}
+        </p>
 
-        {error && <p className="mt-3 text-sm text-red-700" role="alert">{error}</p>}
+        <details className="mt-3 text-sm text-stone-600">
+          <summary className="cursor-pointer">Setup, not a live connection</summary>
+          <dl className="mt-2 grid gap-1 sm:grid-cols-2">
+            <div>Chat: {health?.chat?.label || health?.chat?.message || "Checking"}</div>
+            <div>Voice: {health?.voice?.label || "Checking"}</div>
+            <div>Booking storage: {health?.booking?.status === "not_configured" ? "Not configured" : "Configured, not verified"}</div>
+            <div>{health?.costEstimate}</div>
+          </dl>
+          {health?.siwc?.reason && <p className="mt-2">{health.siwc.reason}</p>}
+        </details>
+
+        <section className="mt-4 flex h-[32rem] flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm">
+          <div ref={panelRef} className="flex-1 space-y-4 overflow-y-auto bg-[#faf8f4] p-4 md:p-6" aria-live="polite">
+            {lines.map((line, index) => (
+              <article key={`${line.role}-${index}`} className={line.role === "user" ? "ml-10 text-right" : "mr-10 text-left"}>
+                <p className="mb-1 text-xs font-medium text-stone-500">{line.role === "user" ? "You" : "Mira"}</p>
+                <p className={`inline-block rounded-2xl px-4 py-3 text-left whitespace-pre-wrap ${
+                  line.role === "user" ? "bg-stone-800 text-white" : "bg-white text-stone-900 ring-1 ring-stone-200"
+                }`}>{line.content}</p>
+                {line.sources && line.sources.length > 0 && (
+                  <ul className="mt-1 text-xs text-stone-500">
+                    {line.sources.map((source, sourceIndex) => (
+                      <li key={`${source.sourceId}-${sourceIndex}`}>{source.sourceId}: {source.excerpt}</li>
+                    ))}
+                  </ul>
+                )}
+              </article>
+            ))}
+            {caption && <p className="text-sm text-stone-500">Hearing: {caption}</p>}
+          </div>
+
+          <form onSubmit={onSubmit} className="flex gap-2 border-t border-stone-200 p-3">
+            <label className="sr-only" htmlFor="typed">Type your message</label>
+            <input
+              id="typed"
+              className="min-h-12 flex-1 rounded-full border border-stone-300 bg-white px-4 py-3"
+              value={draftText}
+              onChange={(event) => setDraftText(event.target.value)}
+              placeholder="Type a question, or use the microphone"
+              maxLength={1000}
+              autoComplete="off"
+            />
+            <button className="rounded-full bg-teal-800 px-5 py-3 font-medium text-white disabled:opacity-40" type="submit" disabled={!draftText.trim()}>
+              Send
+            </button>
+          </form>
+        </section>
+
+        {error && <p className="mt-3 text-sm text-red-800" role="alert">{error}</p>}
 
         {card && (
-          <section className="mt-3 rounded-lg border border-stone-200 bg-white p-4" aria-live="polite">
-            <h2 className="font-medium">{card.status === "booked" ? "Booked" : card.kind === "handoff" ? "Callback request" : "Offer"}</h2>
-            <p>{card.summary}</p>
-            {card.patientName && <p>{card.patientName}</p>}
+          <section
+            className={`mt-4 rounded-2xl border p-4 ${
+              card.status === "booked"
+                ? "border-teal-200 bg-teal-50 text-teal-950"
+                : "border-amber-200 bg-amber-50 text-amber-950"
+            }`}
+            aria-live="polite"
+          >
+            <h2 className="font-semibold">
+              {card.status === "booked" ? "Booked" : card.kind === "handoff" ? "Callback request" : "Offer, not booked yet"}
+            </h2>
+            <p className="mt-1">{card.summary}</p>
+            {card.patientName && <p className="mt-2">{card.patientName}</p>}
             {card.date && <p>{card.date} {card.time} {card.doctor}</p>}
             {card.status === "booked" && (
-              <a className="mt-2 inline-block underline" href={`/api/appointments/${card.id}/calendar`}>
+              <a className="mt-3 inline-block font-medium underline" href={`/api/appointments/${card.id}/calendar`}>
                 Download calendar invitation
               </a>
             )}
           </section>
         )}
 
-        <form onSubmit={saveDraft} className="mt-3 grid gap-2 sm:grid-cols-4">
-          <label className="text-sm">Name
-            <input className="mt-1 w-full rounded border px-2 py-2" value={name} onChange={(event) => setName(event.target.value)} aria-label="Patient name" />
-          </label>
-          <label className="text-sm">Date
-            <input className="mt-1 w-full rounded border px-2 py-2" value={date} onChange={(event) => setDate(event.target.value)} aria-label="Appointment date" />
-          </label>
-          <label className="text-sm">Time
-            <input className="mt-1 w-full rounded border px-2 py-2" value={time} onChange={(event) => setTime(event.target.value)} aria-label="Appointment time" />
-          </label>
-          <button className="self-end rounded bg-stone-800 px-3 py-2 text-sm text-white" type="submit">Update details</button>
-        </form>
+        {showDraft && (
+          <form onSubmit={saveDraft} className="mt-4 grid gap-2 rounded-2xl border border-stone-200 bg-white p-4 sm:grid-cols-4">
+            <label className="text-sm">Name
+              <input className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2" value={name} onChange={(event) => setName(event.target.value)} aria-label="Patient name" />
+            </label>
+            <label className="text-sm">Date
+              <input className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2" value={date} onChange={(event) => setDate(event.target.value)} aria-label="Appointment date" />
+            </label>
+            <label className="text-sm">Time
+              <input className="mt-1 w-full rounded-lg border border-stone-300 px-2 py-2" value={time} onChange={(event) => setTime(event.target.value)} aria-label="Appointment time" />
+            </label>
+            <button className="self-end rounded-full bg-stone-900 px-3 py-2 text-sm text-white" type="submit">Update details</button>
+          </form>
+        )}
 
-        <form onSubmit={onSubmit} className="mt-3 flex gap-2">
-          <label className="sr-only" htmlFor="typed">Type your message</label>
-          <input
-            id="typed"
-            className="min-h-11 flex-1 rounded-full border border-stone-300 px-4 py-3"
-            value={draftText}
-            onChange={(event) => setDraftText(event.target.value)}
-            placeholder="Type if the microphone is unavailable"
-            maxLength={1000}
-            autoComplete="off"
-          />
-          <button className="rounded-full bg-stone-900 px-5 py-3 text-white disabled:opacity-40" type="submit" disabled={!draftText.trim()}>
-            Send
-          </button>
-        </form>
-
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           <button type="button" className="min-h-11 rounded-full bg-teal-800 px-4 text-white" onClick={startCall} aria-label="Start conversation">
             <Mic className="mr-2 inline h-4 w-4" aria-hidden /> Start
           </button>
-          <button type="button" className="min-h-11 rounded-full border px-4" onClick={() => {
+          <button type="button" className="min-h-11 rounded-full border border-stone-300 bg-white px-4" onClick={() => {
             setMuted((value) => {
               const next = !value;
               const tracks = (liveRef.current as { tracks?: MediaStreamTrack[] } | null)?.tracks;
@@ -405,7 +429,7 @@ export default function Home() {
           }} aria-pressed={muted} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>
             {muted ? <MicOff className="inline h-4 w-4" aria-hidden /> : <Mic className="inline h-4 w-4" aria-hidden />} Mute
           </button>
-          <button type="button" className="min-h-11 rounded-full border px-4" onClick={() => {
+          <button type="button" className="min-h-11 rounded-full border border-stone-300 bg-white px-4" onClick={() => {
             const last = [...lines].reverse().find((line) => line.role === "assistant");
             if (!last) return;
             voiceRepliesRef.current = true;
@@ -413,13 +437,12 @@ export default function Home() {
           }} aria-label="Replay last reply">
             Replay
           </button>
-          <button type="button" className="min-h-11 rounded-full border px-4" onClick={() => interruptPlayback(playbackRef.current)} aria-label="Stop speaking">
+          <button type="button" className="min-h-11 rounded-full border border-stone-300 bg-white px-4" onClick={() => interruptPlayback(playbackRef.current)} aria-label="Stop speaking">
             <Square className="inline h-4 w-4" aria-hidden /> Stop speaking
           </button>
-          <button type="button" className="min-h-11 rounded-full border px-4" onClick={endCall} aria-label="End call">
+          <button type="button" className="min-h-11 rounded-full border border-stone-300 bg-white px-4" onClick={endCall} aria-label="End call">
             <PhoneOff className="inline h-4 w-4" aria-hidden /> End
           </button>
-          <span className="text-sm text-stone-600">{listening ? "Listening" : "Not listening"} {speaking ? <Volume2 className="inline h-4 w-4" aria-hidden /> : <VolumeX className="inline h-4 w-4" aria-hidden />}</span>
         </div>
       </div>
     </main>
