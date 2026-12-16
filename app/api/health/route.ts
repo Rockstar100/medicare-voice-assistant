@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { databaseUrl } from "@/lib/db/client";
 import {
+  azureChatModels,
   livePricePerMinute,
   resolveChatProvider,
   resolveEmbeddingProvider,
@@ -23,7 +24,12 @@ export async function GET(request: Request) {
     hipaaCompliant: false,
     realPatientData: false,
     chat: chat.ok
-      ? { provider: chat.provider, status: "configured_unverified", label: statusLabel("configured_unverified") }
+      ? {
+          provider: chat.provider,
+          status: "configured_unverified",
+          label: statusLabel("configured_unverified"),
+          ...(chat.provider === "azure" ? { model: azureChatModels()[0] } : {}),
+        }
       : { status: chat.status, label: statusLabel(chat.status), message: chat.message },
     embeddings: embeddings.ok
       ? { provider: embeddings.provider, status: "configured_unverified", label: statusLabel("configured_unverified") }

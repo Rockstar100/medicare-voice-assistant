@@ -9,6 +9,9 @@ describe("LLM Module", () => {
     beforeEach(() => {
       delete process.env.OPENAI_API_KEY;
       delete process.env.GOOGLE_API_KEY;
+      delete process.env.AZURE_OPENAI_API_KEY;
+      delete process.env.AZURE_OPENAI_ENDPOINT;
+      delete process.env.AZURE_OPENAI_MODELS;
       delete process.env.CHAT_PROVIDER;
       delete process.env.EMBEDDING_PROVIDER;
     });
@@ -42,7 +45,7 @@ describe("LLM Module", () => {
 
     it("should throw error if no keys are set", () => {
       expect(() => getAvailableProvider()).toThrow(
-        "No chat provider is configured. Set OPENAI_API_KEY or GOOGLE_API_KEY."
+        "No chat provider is configured. Set OPENAI_API_KEY, GOOGLE_API_KEY, or the Azure OpenAI settings."
       );
     });
   });
