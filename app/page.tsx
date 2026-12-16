@@ -135,7 +135,12 @@ export default function Home() {
           setApiKeyStatus({ hasKey: true, provider: data.provider });
         } else {
           setApiKeyStatus({ hasKey: false });
-          setError("The assistant is not configured right now. Please try again later.");
+          const problem = Array.isArray(data.problems) ? data.problems[0] : null;
+          setError(
+            typeof problem === "string"
+              ? problem
+              : "The assistant is not configured right now. Please try again later."
+          );
         }
       })
       .catch(() => {
@@ -510,7 +515,7 @@ export default function Home() {
         {apiKeyStatus?.hasKey && (
           <p className="mb-4 text-sm text-stone-600" role="status">
             Model configured: {providerLabel(apiKeyStatus.provider)}. This screen has not tested
-            that connection.
+            that connection. Spoken replies play in this browser.
           </p>
         )}
 

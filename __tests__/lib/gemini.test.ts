@@ -9,6 +9,7 @@ import {
 } from "../../lib/rag/models";
 
 const MODEL_VARS = [
+  "LLM_PROVIDER",
   "OPENAI_API_KEY",
   "GOOGLE_API_KEY",
   "GOOGLE_MODEL",
@@ -35,20 +36,23 @@ describe("Provider and model selection", () => {
     }
   });
 
-  it("uses Gemini when only GOOGLE_API_KEY is set", () => {
+  it("uses Gemini only when LLM_PROVIDER names it and the key is real", () => {
+    process.env.LLM_PROVIDER = "google";
     process.env.GOOGLE_API_KEY = "test-google-key";
+    process.env.OPENAI_API_KEY = "test-openai-key";
     expect(getAvailableProvider()).toBe("google");
   });
 
-  it("prefers OpenAI when both keys are set", () => {
+  it("uses OpenAI only when LLM_PROVIDER names it", () => {
+    process.env.LLM_PROVIDER = "openai";
     process.env.OPENAI_API_KEY = "test-openai-key";
     process.env.GOOGLE_API_KEY = "test-google-key";
     expect(getAvailableProvider()).toBe("openai");
   });
 
-  it("defaults to the documented Gemini chat, fallback and embedding models", () => {
+  it("defaults to the documented Gemini chat and embedding models and no silent fallback", () => {
     expect(getGoogleModel()).toBe("gemini-3.5-flash-lite");
-    expect(getGoogleFallbackModel()).toBe("gemini-3.5-flash");
+    expect(getGoogleFallbackModel()).toBeNull();
     expect(getGoogleEmbeddingModel()).toBe("gemini-embedding-001");
   });
 
@@ -71,8 +75,10 @@ describe("Provider and model selection", () => {
     expect(getOpenAIEmbeddingModel()).toBe("custom-openai-embedding");
   });
 
-  it("builds Google embeddings with the configured model when only a Google key is set", async () => {
+  it("builds Google embeddings for the named provider even when an OpenAI key is also set", async () => {
+    process.env.LLM_PROVIDER = "google";
     process.env.GOOGLE_API_KEY = "test-google-key";
+    process.env.OPENAI_API_KEY = "test-openai-key";
     const { getEmbeddings } = await import("../../lib/rag/vector-store-helpers");
 
     const embeddings = await getEmbeddings();
@@ -82,7 +88,8 @@ describe("Provider and model selection", () => {
     );
   });
 
-  it("builds OpenAI embeddings when an OpenAI key is set", async () => {
+  it("builds OpenAI embeddings only when OpenAI is the named provider", async () => {
+    process.env.LLM_PROVIDER = "openai";
     process.env.OPENAI_API_KEY = "test-openai-key";
     process.env.GOOGLE_API_KEY = "test-google-key";
     const { getEmbeddings } = await import("../../lib/rag/vector-store-helpers");
@@ -91,8 +98,9 @@ describe("Provider and model selection", () => {
     expect(embeddings.constructor.name).toBe("OpenAIEmbeddings");
   });
 
-  it("throws when no key is available for embeddings", async () => {
+  it("throws when embeddings have no named provider", async () => {
+    process.env.GOOGLE_API_KEY = "test-google-key";
     const { getEmbeddings } = await import("../../lib/rag/vector-store-helpers");
-    await expect(getEmbeddings()).rejects.toThrow(/No API key found/);
+    await expect(getEmbeddings()).rejects.toThrow(/LLM_PROVIDER/);
   });
 });

@@ -20,7 +20,7 @@ A voice-enabled receptionist for a healthcare clinic. Patients talk to it in the
 ## Tech stack
 
 - Next.js 16, React 19, TypeScript, Tailwind CSS
-- Google Gemini through the `@google/generative-ai` SDK for chat (OpenAI is used instead when an OpenAI key is set)
+- One named chat provider, Google Gemini or OpenAI, set with `LLM_PROVIDER`. Embeddings use that same provider. A second key does not take over, and a placeholder key is rejected
 - LangChain for embeddings and an in-memory vector store over the knowledge base
 - Web Speech API for voice input and output
 - Vitest and Playwright for tests, GitHub Actions for CI
@@ -32,6 +32,10 @@ A voice-enabled receptionist for a healthcare clinic. Patients talk to it in the
 - `knowledge-base/` clinic content the assistant answers from
 - `__tests__/`, `e2e/` unit and end-to-end tests
 - `.github/workflows/` CI
+
+## Configuration
+
+Copy `.env.example` to `.env.local` and set `LLM_PROVIDER` to `google` or `openai`, then set only that provider's key. The key stays on the server. `/api/health` reports `configured` or `misconfigured` and `connectionTested: false` until a real call is made. It does not report a connection from the presence of a key. Spoken replies use the browser. A clinic Live voice session is not configured. Sign in with ChatGPT is not available for this hosted clinic app.
 
 ## Author
 

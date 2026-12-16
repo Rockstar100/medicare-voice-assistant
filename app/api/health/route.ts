@@ -1,22 +1,22 @@
 import { NextResponse } from "next/server";
-import { getAvailableProvider } from "@/lib/rag/llm";
+import { describeProvider } from "@/lib/provider-config";
 
 export async function GET() {
-  try {
-    const provider = getAvailableProvider();
-    return NextResponse.json({
-      status: "ok",
-      provider,
-      hasApiKey: true,
-    });
-  } catch (error) {
-    return NextResponse.json(
-      {
-        status: "error",
-        hasApiKey: false,
-        message: error instanceof Error ? error.message : "No API key configured",
-      },
-      { status: 503 }
-    );
+  const diagnostics = describeProvider();
+  const body = {
+    status: diagnostics.configured ? "configured" : "misconfigured",
+    provider: diagnostics.provider,
+    hasApiKey: diagnostics.configured,
+    connectionTested: false as const,
+    problems: diagnostics.problems,
+    billing: diagnostics.billing,
+    chat: diagnostics.chat,
+    embeddings: diagnostics.embeddings,
+    voice: diagnostics.voice,
+  };
+
+  if (!diagnostics.configured) {
+    return NextResponse.json(body, { status: 503 });
   }
+  return NextResponse.json(body);
 }
