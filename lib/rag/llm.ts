@@ -1,11 +1,11 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
+import { resolveChatProvider } from "../providers/config";
 import {
   getGoogleFallbackModel,
   getGoogleModel,
   getOpenAIModel,
 } from "./models";
-import { requireProvider, requireProviderKey } from "../provider-config";
 
 export type LLMProvider = "openai" | "google";
 
@@ -33,7 +33,15 @@ export interface Message {
 }
 
 export function getAvailableProvider(): LLMProvider {
-  return requireProvider();
+  const resolved = resolveChatProvider(process.env);
+  if (!resolved.ok) throw new Error(resolved.message);
+  return resolved.provider;
+}
+
+function providerKey(): string {
+  const resolved = resolveChatProvider(process.env);
+  if (!resolved.ok) throw new Error(resolved.message);
+  return resolved.credential;
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -158,7 +166,7 @@ async function generateOpenAIResponse(
   conversationHistory?: Message[]
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
   const openai = new OpenAI({
-    apiKey: requireProviderKey("openai"),
+    apiKey: providerKey(),
   });
 
   const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
@@ -224,7 +232,7 @@ async function generateGoogleResponseWithModel(
   modelName: string,
   conversationHistory?: Message[]
 ): Promise<{ response: string; toolCalls?: ToolCall[] }> {
-  const genAI = new GoogleGenerativeAI(requireProviderKey("google"));
+  const genAI = new GoogleGenerativeAI(providerKey());
   
   // Convert OpenAI-style tools to Gemini function declarations
   const functionDeclarations = tools?.map((tool) => ({

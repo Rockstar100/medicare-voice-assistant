@@ -5,10 +5,9 @@
 
 export async function register() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
-    // Skip warmup until chat and embeddings name one provider and a real key.
-    const { describeProvider } = await import('./lib/provider-config');
-    if (!describeProvider().configured) {
-      console.log('Skipping vector store warmup (provider is not configured)');
+    const { resolveEmbeddingProvider } = await import("./lib/providers/config");
+    if (!resolveEmbeddingProvider().ok) {
+      console.log("Skipping vector store warmup (embeddings are not configured)");
       return;
     }
 

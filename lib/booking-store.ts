@@ -8,13 +8,14 @@ import fs from "fs";
 import path from "path";
 import { resetBookingSessions } from "./booking-sessions";
 
-interface BookingRecord {
+export interface BookingRecord {
   date: string;
   time: string;
   patientName: string;
   reason: string;
   appointmentId: string;
   createdAt: string;
+  bookedBy?: string;
 }
 
 type StorageBackend = "file" | "memory";
@@ -22,6 +23,7 @@ type StorageBackend = "file" | "memory";
 class BookingStore {
   private backend: StorageBackend = "memory";
   private memoryStore = new Set<string>();
+  private records: BookingRecord[] = [];
   private filePath: string;
   private warningLogged = false;
 
@@ -70,7 +72,8 @@ class BookingStore {
         const data = fs.readFileSync(this.filePath, "utf8");
         const bookings: BookingRecord[] = JSON.parse(data);
         this.memoryStore.clear();
-        bookings.forEach((booking) => {
+        this.records = Array.isArray(bookings) ? bookings : [];
+        this.records.forEach((booking) => {
           this.memoryStore.add(this.getSlotKey(booking.date, booking.time));
         });
       }
@@ -92,22 +95,12 @@ class BookingStore {
     }
   }
 
-  private getAllBookings(): BookingRecord[] {
-    if (this.backend !== "file") return [];
-
-    try {
-      if (fs.existsSync(this.filePath)) {
-        const data = fs.readFileSync(this.filePath, "utf8");
-        return JSON.parse(data);
-      }
-    } catch (error) {
-      console.error("Failed to read bookings:", error);
-    }
-    return [];
-  }
-
   isBooked(date: string, time: string): boolean {
     return this.memoryStore.has(this.getSlotKey(date, time));
+  }
+
+  list(): BookingRecord[] {
+    return this.records.map((booking) => ({ ...booking }));
   }
 
   book(booking: Omit<BookingRecord, "createdAt">): boolean {
@@ -117,18 +110,12 @@ class BookingStore {
       return false; // Already booked
     }
 
-    // Add to memory
     this.memoryStore.add(slotKey);
-
-    // Persist to file if using file backend
-    if (this.backend === "file") {
-      const allBookings = this.getAllBookings();
-      allBookings.push({
-        ...booking,
-        createdAt: new Date().toISOString(),
-      });
-      this.saveToFile(allBookings);
-    }
+    this.records.push({
+      ...booking,
+      createdAt: new Date().toISOString(),
+    });
+    this.saveToFile(this.records);
 
     return true;
   }

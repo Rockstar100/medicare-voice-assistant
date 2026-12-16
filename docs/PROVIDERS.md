@@ -1,0 +1,24 @@
+# Provider matrix
+
+A configured key is `configured_unverified`. Health does not call it connected. An admin probe is the only path that can return `verified`.
+
+| Capability | How it is selected | Notes |
+| --- | --- | --- |
+| Chat | `CHAT_PROVIDER=openai` or `google` | One valid key may be used. Two valid keys without `CHAT_PROVIDER` stay not configured. |
+| Embeddings | `EMBEDDING_PROVIDER` | Indexes are keyed by model and dimension. A different model is not mixed in. |
+| Voice | `VOICE_PROVIDER=live` or `browser` | Unset stays on the labeled browser fallback even if an OpenAI key exists. |
+| GPT-Live | Server `OPENAI_API_KEY` at `POST /v1/live/sessions` | The browser receives only the SDP answer. Realtime events are not sent. |
+| ChatGPT identity | Not connected | Not implemented as a patient login. |
+| ChatGPT plan text | `CHATGPT_PLAN_USAGE=local` and host `127.0.0.1` and not Vercel | Off on this hosted app. The clinic API key is never a fallback. |
+| Plan voice, transcription, speech, embeddings | Not available | Plan tokens are not used for those APIs. |
+| Booking storage | `DATABASE_URL` | Empty means "not configured". Memory is not a successful booking. |
+| Email, SMS, WhatsApp | `NOTIFY_*_URL` | `accepted` only after that URL accepts the send. Otherwise `not_configured`. |
+| Phone, SIP, external calendar, EHR | Not configured | Adapters are not wired. |
+
+Statuses: `not_configured`, `configured_unverified`, `verified`, `invalid_credential`, `model_unavailable`, `permission_or_billing`, `temporary_failure`.
+
+`ALLOW_PROVIDER_FALLBACK` must be `true` before patient data is sent to a second vendor. The default is off. Gemini retries another Gemini model only when `GOOGLE_FALLBACK_MODEL` is set.
+
+Placeholder values that contain `...`, or the exact words `changeme`, `placeholder`, `your-key`, `insert-key`, `todo`, `xxx`, `sk-`, or `aiza`, are `invalid_credential`.
+
+Hosted ChatGPT plan usage is not available. OpenAI's open-source plan flow is for a local client. A public deployment needs a separate commercial approval. Publishing this repository does not make the Vercel demo eligible. There is no OAuth button on the hosted app.

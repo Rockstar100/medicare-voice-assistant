@@ -110,12 +110,7 @@ export function extractUserTimes(text: string): Set<string> {
     if (normalized) times.add(normalized);
   }
 
-  // Period words stand in for a time only when the user did not name a clock time.
-  if (times.size === 0) {
-    if (/\bmorning\b/.test(lower)) times.add("09:00");
-    if (/\bafternoon\b/.test(lower)) times.add("14:00");
-    if (/\bevening\b/.test(lower)) times.add("17:00");
-  }
+  // "Morning" is a preference. It is not a stated 09:00.
   if (/\bnoon\b/.test(lower)) times.add("12:00");
   if (/\bmidnight\b/.test(lower)) times.add("00:00");
 
