@@ -491,13 +491,13 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   } else if (interpreted.action.type === "lookup") {
     result = await lookupBooking(db, annotated, draft, message, now, lead);
   } else if (interpreted.action.type === "cancel") {
-    result = await startCancel(db, annotated, draft, message, now, lead);
+    result = await startCancel(db, annotated, draft, message, now, lead, input.bookedBy ?? null);
   } else if (interpreted.action.type === "waitlist") {
     result = await createWaitlist(db, annotated, draft, now, lead);
   } else if (interpreted.action.type === "affirm") {
     result = await affirm(db, annotated, draft, input.idempotencyKey, now, lead, input.bookedBy ?? null);
   } else if (interpreted.action.type === "reschedule") {
-    result = await startReschedule(db, annotated, draft, now, lead);
+    result = await startReschedule(db, annotated, draft, message, now, lead, input.bookedBy ?? null);
   } else if (interpreted.action.type === "greeting") {
     result = await finish(db, annotated, draft, interpreted.action.speech, now);
   } else {
@@ -610,22 +610,42 @@ async function lookupBooking(
   });
 }
 
+async function ownedVisits(
+  db: Db,
+  sessionId: string,
+  bookedBy: string | null,
+  appointmentId: string | null
+): Promise<{ id: string; visit_type: string; patient_name: string; phone: string | null; local_date: string; local_time: string }[]> {
+  return db.query(
+    `SELECT id, visit_type, patient_name, phone, to_char(local_date, 'YYYY-MM-DD') AS local_date, local_time
+     FROM appointments
+     WHERE status = 'booked'
+       AND (session_id = $1 OR ($2::text IS NOT NULL AND booked_by = $2))
+       AND ($3::text IS NULL OR id = $3)`,
+    [sessionId, bookedBy, appointmentId]
+  );
+}
+
+function visitChoices(rows: { id: string; local_date: string; local_time: string }[]): string {
+  return rows
+    .map((row) => `${spokenWhen(row.local_date, row.local_time.slice(0, 5))} (${row.id})`)
+    .join(", or ");
+}
+
 async function startCancel(
   db: Db,
   session: SessionRow,
   draft: Draft,
   message: string,
   now: Date,
-  lead: string
+  lead: string,
+  bookedBy: string | null
 ): Promise<TurnResult> {
-  const confirmation = message.match(/\bAPT-[A-F0-9]+\b/i)?.[0]?.toUpperCase();
-  const rows = await db.query<{ id: string; local_date: string; local_time: string; patient_name: string }>(
-    `SELECT id, to_char(local_date, 'YYYY-MM-DD') AS local_date, local_time, patient_name
-     FROM appointments WHERE session_id = $1 AND status = 'booked' AND ($2::text IS NULL OR id = $2)`,
-    [session.id, confirmation ?? null]
-  );
+  const confirmation = message.match(/\bAPT-[A-F0-9]+\b/i)?.[0]?.toUpperCase() ?? null;
+  const rows = await ownedVisits(db, session.id, bookedBy, confirmation);
   if (rows.length !== 1) {
-    return finish(db, session, draft, `${lead}Which confirmation should I cancel?`, now);
+    const which = rows.length > 1 ? `You have ${visitChoices(rows)}. ` : "";
+    return finish(db, session, draft, `${lead}${which}Which confirmation should I cancel?`, now);
   }
   draft.pending = { type: "cancel", appointmentId: rows[0].id };
   draft.proposal = null;
@@ -633,12 +653,21 @@ async function startCancel(
   return finish(db, session, draft, `${lead}Should I cancel ${rows[0].patient_name}'s visit on ${when}?`, now);
 }
 
-async function startReschedule(db: Db, session: SessionRow, draft: Draft, now: Date, lead: string): Promise<TurnResult> {
-  const rows = await db.query<{ id: string; visit_type: string; patient_name: string; phone: string | null }>(
-    `SELECT id, visit_type, patient_name, phone FROM appointments WHERE session_id = $1 AND status = 'booked'`,
-    [session.id]
-  );
-  if (rows.length !== 1) return finish(db, session, draft, `${lead}Which visit should I move?`, now);
+async function startReschedule(
+  db: Db,
+  session: SessionRow,
+  draft: Draft,
+  message: string,
+  now: Date,
+  lead: string,
+  bookedBy: string | null
+): Promise<TurnResult> {
+  const confirmation = message.match(/\bAPT-[A-F0-9]+\b/i)?.[0]?.toUpperCase() ?? null;
+  const rows = await ownedVisits(db, session.id, bookedBy, confirmation);
+  if (rows.length !== 1) {
+    const which = rows.length > 1 ? `You have ${visitChoices(rows)}. ` : "";
+    return finish(db, session, draft, `${lead}${which}Which visit should I move?`, now);
+  }
   draft.pending = { type: "reschedule", appointmentId: rows[0].id };
   draft.patientName = draft.patientName ?? rows[0].patient_name;
   draft.visitType = draft.visitType ?? (rows[0].visit_type as VisitType);

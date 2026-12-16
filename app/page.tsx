@@ -353,7 +353,7 @@ export default function Home() {
           <dl className="mt-2 grid gap-1 sm:grid-cols-2">
             <div>Chat: {health?.chat?.label || health?.chat?.message || "Checking"}</div>
             <div>Voice: {health?.voice?.label || "Checking"}</div>
-            <div>Booking storage: {health?.booking?.status === "not_configured" ? "Not configured" : "Configured, not verified"}</div>
+            <div>Booking storage: {health?.booking?.status === "not_configured" ? "Not configured" : "Storage is set"}</div>
             <div>{health?.costEstimate}</div>
           </dl>
           {health?.siwc?.reason && <p className="mt-2">{health.siwc.reason}</p>}
@@ -423,7 +423,8 @@ export default function Home() {
         {visits.length > 0 && (
           <section className="mt-4 rounded-2xl border border-stone-200 bg-white p-4" aria-live="polite">
             <h2 className="font-semibold">Your visits</h2>
-            <ul className="mt-2 space-y-2">
+            <p className="mt-1 text-sm text-stone-600">Change asks for a new day. Cancel asks you to confirm before anything is removed.</p>
+            <ul className="mt-2 space-y-3">
               {visits.map((visit) => (
                 <li key={visit.appointmentId}>
                   <p>{spokenOpening(visit.date, visit.time, visit.doctorName)}</p>
@@ -431,6 +432,14 @@ export default function Home() {
                     {visit.patientName}
                     {visitLabel(visit.visitType) ? ` · ${visitLabel(visit.visitType)}` : ""}
                   </p>
+                  <div className="mt-1 flex gap-2">
+                    <button type="button" className="rounded-full border border-stone-300 px-3 py-1 text-sm" onClick={() => handlersRef.current(`change my appointment ${visit.appointmentId}`)}>
+                      Change
+                    </button>
+                    <button type="button" className="rounded-full border border-stone-300 px-3 py-1 text-sm" onClick={() => handlersRef.current(`cancel my appointment ${visit.appointmentId}`)}>
+                      Cancel
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
