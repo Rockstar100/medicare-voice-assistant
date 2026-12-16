@@ -273,11 +273,11 @@ function isEmergency(text: string): boolean {
 }
 
 export function nextMissingQuestion(draft: Draft): string | null {
-  if (draft.ambiguousTime) return "Do you mean morning or afternoon?";
-  if (!draft.date) return "Sure. What day would work for you?";
-  if (!draft.time && !draft.timePreference) return "What time would you like?";
-  if (!draft.visitType) return "What kind of visit is it? A follow-up, a sick visit, or a physical?";
-  if (!draft.patientName) return "What name should I put on the appointment?";
+  if (draft.ambiguousTime) return "Did you mean morning or afternoon?";
+  if (!draft.date) return "Of course. What day works for you?";
+  if (!draft.time && !draft.timePreference) return "What time should I look for?";
+  if (!draft.visitType) return "Is it a follow-up, a sick visit, or a physical?";
+  if (!draft.patientName) return "What name should I put it under?";
   return null;
 }
 

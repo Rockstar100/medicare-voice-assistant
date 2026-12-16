@@ -92,7 +92,7 @@ describe("receptionist booking and voice", () => {
 
   it("does not invent a date or time when someone only wants to book", async () => {
     const turn = await say("I want to book");
-    expect(turn.response).toBe("Sure. What day would work for you?");
+    expect(turn.response).toBe("Of course. What day works for you?");
     expect(turn.draft.date).toBeNull();
     expect(turn.draft.time).toBeNull();
     expect(turn.card).toBeNull();
@@ -105,7 +105,9 @@ describe("receptionist booking and voice", () => {
     expect(offered.card?.doctor).toContain("Chen");
     expect(offered.draft.date).toBe("2026-12-11");
     expect(offered.draft.time).toBe("10:30");
+    expect(offered.response).toMatch(/Friday at 10:30 AM with Dr\. Michael Chen/);
     expect(offered.response).toMatch(/Shall I book it/);
+    expect(offered.response).not.toMatch(/December/);
     expect(await bookedCount()).toBe(0);
 
     const booked = await say("yes", offered.sessionId);
@@ -347,10 +349,12 @@ describe("receptionist booking and voice", () => {
 
     const hours = await say("What are your hours?");
     expect(hours.sources[0]?.sourceId).toBe("hours-and-appointments");
-    expect(hours.response.toLowerCase()).toMatch(/monday|8:00|closed/);
+    expect(hours.response).toMatch(/We're open Monday through Friday, 8:00 AM to 6:00 PM/);
+    expect(hours.response).toMatch(/Sunday, we're closed/);
+    expect(hours.response).not.toMatch(/CLINIC HOURS/);
 
     const price = await say("How much does a sick visit cost?");
-    expect(`${price.response} ${price.sources.map((source) => source.excerpt).join(" ")}`).toMatch(/120/);
+    expect(price.response).toMatch(/A sick visit is \$120/);
 
     const follow = await say("what about saturday?", hours.sessionId);
     expect(resolveFollowUp("what about saturday?", "hours")).toMatch(/hours/);

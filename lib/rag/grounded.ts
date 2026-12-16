@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
+import { speakClinicFact } from "../voice/say";
 
 export interface KnowledgeChunk {
   id: string;
@@ -61,8 +62,9 @@ const SYNONYMS: Record<string, string[]> = {
   address: ["location", "street"],
   located: ["location", "street"],
   phone: ["call"],
-  cost: ["price", "fee", "charge"],
-  price: ["cost", "fee", "charge"],
+  cost: ["price", "pricing", "fee", "charge"],
+  price: ["cost", "pricing", "fee", "charge"],
+  much: ["price", "pricing", "fee", "charge"],
   hours: ["monday", "saturday", "sunday"],
 };
 
@@ -83,6 +85,9 @@ export function scoreChunk(query: string, content: string, sourceId = ""): numbe
   }
   if (queryTokens.includes("hours") && /\b(monday|saturday|sunday)\b/i.test(content) && /\d:\d{2}/.test(content)) {
     bonus += 0.3;
+  }
+  if (queryTokens.some((token) => token === "cost" || token === "price") && /\$\d/.test(content)) {
+    bonus += 0.45;
   }
   const occurrences = queryTokens.reduce(
     (sum, token) => sum + haystack.filter((item) => item === token).length,
@@ -172,10 +177,12 @@ function firstSentences(text: string, count: number): string {
 }
 
 export const NOT_ENOUGH =
-  "I don't have that in the clinic's information. I can ask the front desk to call you.";
+  "I don't have that in the clinic's notes. I can ask the front desk to call you.";
 
-export function excerptReply(sources: SupportingSource[]): string {
-  return sources[0]?.excerpt || NOT_ENOUGH;
+export function excerptReply(sources: SupportingSource[], question = ""): string {
+  const excerpt = sources[0]?.excerpt;
+  if (!excerpt) return NOT_ENOUGH;
+  return speakClinicFact(excerpt, question) || excerpt;
 }
 
 export function knowledgePrompt(sources: SupportingSource[]): string {

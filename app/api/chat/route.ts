@@ -41,7 +41,7 @@ export async function POST(request: NextRequest) {
     }
     const found = searchKnowledge(body.message);
     return NextResponse.json({
-      response: found.enough ? excerptReply(found.sources) : NOT_ENOUGH,
+      response: found.enough ? excerptReply(found.sources, body.message) : NOT_ENOUGH,
       sources: found.sources,
       card: null,
       persistence: "not_configured",

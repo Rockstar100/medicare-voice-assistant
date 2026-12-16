@@ -97,10 +97,12 @@ export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
     if (!synth) return;
     const voices = synth.getVoices();
     if (voices.length === 0) return;
+    const english = (v: SpeechSynthesisVoice) => v.lang.toLowerCase().startsWith("en");
     voice =
+      voices.find((v) => english(v) && /samantha|aria|jenny|google us english|natural|neural/i.test(v.name)) ||
       voices.find((v) => v.lang === "en-US" && v.localService) ||
       voices.find((v) => v.lang === "en-US") ||
-      voices.find((v) => v.lang.toLowerCase().startsWith("en")) ||
+      voices.find((v) => english(v)) ||
       null;
   }
 
@@ -188,8 +190,8 @@ export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
         }
         const utterance = makeUtterance(chunks[index++]);
         utterance.lang = "en-US";
-        utterance.rate = 1;
-        utterance.pitch = 1;
+        utterance.rate = 0.95;
+        utterance.pitch = 1.04;
         utterance.volume = 1;
         if (voice) utterance.voice = voice;
         utterance.onstart = () => {
