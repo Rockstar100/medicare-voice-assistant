@@ -112,6 +112,20 @@ describe("receptionist booking and voice", () => {
     expect(await bookedCount()).toBe(0);
   });
 
+  it("speaks the reply writer instead of the canned line", async () => {
+    const turn = await handlePatientMessage(db, {
+      message: "hi",
+      now: NOW,
+      complete: async () => "Hey. What do you need today?",
+    });
+    expect(turn.response).toBe("Hey. What do you need today?");
+    const stored = await db.query<{ content: string }>(
+      `SELECT content FROM transcripts WHERE session_id = $1 AND role = 'assistant'`,
+      [turn.sessionId]
+    );
+    expect(stored[0]?.content).toBe("Hey. What do you need today?");
+  });
+
   it("does not invent a date or time when someone only wants to book", async () => {
     const turn = await say("I want to book");
     expect(turn.response).toBe("Of course. What day works for you?");
@@ -377,6 +391,13 @@ describe("receptionist booking and voice", () => {
 
     const price = await say("How much does a sick visit cost?");
     expect(price.response).toMatch(/A sick visit is \$120/);
+
+    const both = searchKnowledge("What should I bring to my first visit and which insurance do you take?");
+    const sourceIds = new Set(both.sources.map((source) => source.sourceId));
+    expect(sourceIds.has("faq")).toBe(true);
+    expect(sourceIds.has("insurance-and-pricing")).toBe(true);
+    expect(both.sources.some((source) => /Blue Cross/i.test(source.excerpt))).toBe(true);
+    expect(both.sources.some((source) => /photo id/i.test(source.excerpt))).toBe(true);
 
     const follow = await say("what about saturday?", hours.sessionId);
     expect(resolveFollowUp("what about saturday?", "hours")).toMatch(/hours/);
