@@ -15,6 +15,10 @@ export interface Db {
 type Queryable = {
   query: (sql: string, params?: SqlValue[]) => Promise<{ rows: Record<string, unknown>[] }>;
   exec?: (sql: string) => Promise<unknown>;
+  connect?: () => Promise<{
+    query: (sql: string, params?: SqlValue[]) => Promise<{ rows: Record<string, unknown>[] }>;
+    release: () => void;
+  }>;
 };
 
 function wrap(queryable: Queryable, transactional: boolean, close: () => Promise<void>): Db {
@@ -31,6 +35,29 @@ function wrap(queryable: Queryable, transactional: boolean, close: () => Promise
     },
     async tx(fn) {
       if (transactional) return fn(db);
+      if (queryable.connect) {
+        const client = await queryable.connect();
+        const bound = wrap(
+          { query: (sql, params) => client.query(sql, params) },
+          true,
+          close
+        );
+        try {
+          await client.query("BEGIN");
+          const result = await fn(bound);
+          await client.query("COMMIT");
+          return result;
+        } catch (error) {
+          try {
+            await client.query("ROLLBACK");
+          } catch {
+            // The connection is already unusable.
+          }
+          throw error;
+        } finally {
+          client.release();
+        }
+      }
       const run = transactionChain.then(async () => {
         await queryable.query("BEGIN");
         try {
@@ -75,10 +102,11 @@ export async function openDatabase(url = databaseUrl()): Promise<Db | null> {
   if (!url) return null;
   if (url.startsWith("postgres://") || url.startsWith("postgresql://")) {
     const { Pool } = await import("pg");
-    const pool = new Pool({ connectionString: url, max: 8 });
+    const pool = new Pool({ connectionString: url, max: 3, connectionTimeoutMillis: 10_000 });
     return wrap(
       {
         query: (sql, params) => pool.query(sql, params),
+        connect: () => pool.connect(),
         exec: (sql) => pool.query(sql),
       },
       false,

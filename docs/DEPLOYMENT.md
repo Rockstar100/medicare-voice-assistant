@@ -4,7 +4,7 @@ This app is a fictional San Francisco clinic demo. It is not for real patients a
 
 ## Required before a real conversation
 
-- `DATABASE_URL` for any confirmed booking. Use a Postgres instance you already operate, or `pglite:./data/clinic` for a local file. This project does not create a remote database.
+- `DATABASE_URL` for any confirmed booking. Use a Postgres instance you already operate, or `pglite:./data/clinic` for a local file. An empty value keeps Mira on clinic questions and refuses to confirm a visit. A Supabase session pooler URL uses port 5432 and `sslmode=no-verify`, because the direct database host is IPv6-only and node-pg treats `sslmode=require` as full certificate verification.
 - `OPENAI_API_KEY` and `VOICE_PROVIDER=live` for GPT-Live. Without them, the page stays on the labeled browser-speech fallback.
 - `CHAT_PROVIDER` when both Gemini and OpenAI keys are present.
 - `SESSION_SECRET` so patient, receptionist, and admin sign-in cookies cannot be forged.
