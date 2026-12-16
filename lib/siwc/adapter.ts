@@ -1,0 +1,250 @@
+import crypto from "crypto";
+
+export const PLAN_SCOPE = "chatgpt.tokens.use.direct";
+export const AUTHORIZE_URL = "https://auth.openai.com/api/accounts/authorize";
+export const RESPONSES_URL = "https://api.openai.com/v1/responses";
+
+const UNSUPPORTED = [
+  "background",
+  "conversation",
+  "max_output_tokens",
+  "max_tool_calls",
+  "metadata",
+  "moderation",
+  "multi_agent",
+  "prompt",
+  "prompt_cache_retention",
+  "safety_identifier",
+  "temperature",
+  "top_logprobs",
+  "top_p",
+  "truncation",
+  "user",
+] as const;
+
+export interface SiwcAccount {
+  sub: string;
+  email: string | null;
+  scopes: string[];
+  accessToken: string;
+  refreshToken: string | null;
+  expiresAt: string | null;
+}
+
+export interface SiwcAttempt {
+  state: string;
+  nonce: string;
+  verifier: string;
+  redirectUri: string;
+  createdAt: number;
+}
+
+export function evaluateSiwc(env: NodeJS.ProcessEnv, host: string): { available: true } | { available: false; reason: string } {
+  if (env.VERCEL || env.VERCEL_ENV || env.CHATGPT_PLAN_USAGE !== "local") {
+    return {
+      available: false,
+      reason:
+        "ChatGPT plan usage is documented for local open-source hosts. This hosted clinic app is not an approved commercial integration, and publishing the repository does not make a public deployment eligible. Identity sign-in is a separate trial and is not enabled. The clinic API key is not used as a substitute.",
+    };
+  }
+  const hostname = host.replace(/^https?:\/\//, "").split("/")[0].split(":")[0];
+  if (hostname !== "127.0.0.1") {
+    return {
+      available: false,
+      reason: "The local flow only accepts http://127.0.0.1. localhost and public hosts are not eligible.",
+    };
+  }
+  if (!env.SIWC_ENCRYPTION_KEY) {
+    return {
+      available: false,
+      reason: "SIWC_ENCRYPTION_KEY is required before any ChatGPT token can be stored. Paid API fallback stays off.",
+    };
+  }
+  return { available: true };
+}
+
+export function capabilityReport(env: NodeJS.ProcessEnv, host: string) {
+  const siwc = evaluateSiwc(env, host);
+  return {
+    identity: "not_connected" as const,
+    planText: siwc.available ? ("not_connected" as const) : ("not_available" as const),
+    reason: siwc.available ? undefined : siwc.reason,
+    voiceUsesPlan: false,
+    embeddingsUsePlan: false,
+  };
+}
+
+function base64url(bytes: Buffer): string {
+  return bytes.toString("base64url");
+}
+
+export function createPkce() {
+  const verifier = base64url(crypto.randomBytes(32));
+  const challenge = base64url(crypto.createHash("sha256").update(verifier).digest());
+  return { verifier, challenge, state: base64url(crypto.randomBytes(16)), nonce: base64url(crypto.randomBytes(16)) };
+}
+
+export function authorizeUrl(input: {
+  redirectUri: string;
+  challenge: string;
+  state: string;
+  nonce: string;
+  clientId?: string;
+  hostId: string;
+}): string {
+  if (!input.redirectUri.startsWith("http://127.0.0.1:") || !input.redirectUri.endsWith("/api/siwc/callback")) {
+    throw new Error("Redirect URI must be the exact loopback callback.");
+  }
+  const params = new URLSearchParams({
+    client_id: input.clientId || "dynamic_agent_client",
+    response_type: "code",
+    redirect_uri: input.redirectUri,
+    scope: `openid profile email offline_access resource.invoke ${PLAN_SCOPE}`,
+    resource: "https://api.openai.com/v1",
+    state: input.state,
+    nonce: input.nonce,
+    code_challenge: input.challenge,
+    code_challenge_method: "S256",
+    ext_agent_host_id: input.hostId,
+    agent_name_hint: "MediCare Receptionist",
+  });
+  return `${AUTHORIZE_URL}?${params.toString()}`;
+}
+
+export function buildResponsesBody(model: string, input: { role: "user" | "developer"; content: string }[]) {
+  return { model, input, store: false as const, stream: true as const };
+}
+
+export function assertResponsesBody(body: Record<string, unknown>): void {
+  if (body.store !== false || body.stream !== true) throw new Error("Plan requests must set store false and stream true.");
+  for (const field of UNSUPPORTED) {
+    if (field in body) throw new Error(`Unsupported plan field: ${field}`);
+  }
+  if (!Array.isArray(body.input)) throw new Error("Plan input must be an array.");
+}
+
+export interface TokenStore {
+  save(account: SiwcAccount): Promise<void>;
+  get(sub: string): Promise<SiwcAccount | null>;
+  delete(sub: string): Promise<void>;
+}
+
+export function memoryTokenStore(): TokenStore & { all(): SiwcAccount[] } {
+  const accounts = new Map<string, SiwcAccount>();
+  return {
+    async save(account) {
+      accounts.set(account.sub, account);
+    },
+    async get(sub) {
+      return accounts.get(sub) ?? null;
+    },
+    async delete(sub) {
+      accounts.delete(sub);
+    },
+    all() {
+      return [...accounts.values()];
+    },
+  };
+}
+
+export function encryptToken(plain: string, secret: string): string {
+  const key = crypto.createHash("sha256").update(secret).digest();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+  const data = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), data]).toString("base64url");
+}
+
+export function decryptToken(payload: string, secret: string): string {
+  const raw = Buffer.from(payload, "base64url");
+  const key = crypto.createHash("sha256").update(secret).digest();
+  const decipher = crypto.createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+  decipher.setAuthTag(raw.subarray(12, 28));
+  return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
+}
+
+export class PlanRequestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PlanRequestError";
+  }
+}
+
+/**
+ * Sends a Responses request with the patient's ChatGPT token.
+ * It refuses voice, embeddings, and the clinic API key.
+ */
+export async function sendPlanText(options: {
+  account: SiwcAccount | null;
+  model: string;
+  input: { role: "user" | "developer"; content: string }[];
+  fetchImpl?: typeof fetch;
+  clinicApiKey?: string;
+  now?: Date;
+}): Promise<{ status: number }> {
+  const account = options.account;
+  if (!account) throw new PlanRequestError("not_connected");
+  if (!account.scopes.includes(PLAN_SCOPE)) throw new PlanRequestError("missing_scope");
+  if (account.expiresAt && options.now && new Date(account.expiresAt).getTime() <= options.now.getTime()) {
+    throw new PlanRequestError("expired");
+  }
+  const body = buildResponsesBody(options.model, options.input);
+  assertResponsesBody(body);
+  const fetchImpl = options.fetchImpl ?? fetch;
+  const clinicKey = options.clinicApiKey;
+  if (clinicKey && account.accessToken === clinicKey) throw new PlanRequestError("refusing_clinic_key");
+  const response = await fetchImpl(RESPONSES_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${account.accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status };
+}
+
+/**
+ * Refresh uses only the account's refresh token. A failure stays expired
+ * and never falls back to the clinic API key.
+ */
+export async function refreshPlanToken(options: {
+  account: SiwcAccount;
+  fetchImpl: typeof fetch;
+  clinicApiKey?: string;
+}): Promise<SiwcAccount> {
+  if (!options.account.refreshToken) throw new PlanRequestError("refresh_failed");
+  if (options.clinicApiKey && options.account.refreshToken === options.clinicApiKey) {
+    throw new PlanRequestError("refusing_clinic_key");
+  }
+  const response = await options.fetchImpl("https://auth.openai.com/oauth/token", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${options.account.refreshToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      grant_type: "refresh_token",
+      refresh_token: options.account.refreshToken,
+      client_id: "dynamic_agent_client",
+    }),
+  });
+  if (!response.ok) throw new PlanRequestError("refresh_failed");
+  const data = (await response.json()) as { access_token?: string; expires_at?: string };
+  if (!data.access_token || (options.clinicApiKey && data.access_token === options.clinicApiKey)) {
+    throw new PlanRequestError("refresh_failed");
+  }
+  return {
+    ...options.account,
+    accessToken: data.access_token,
+    expiresAt: data.expires_at ?? options.account.expiresAt,
+  };
+}
+
+export function callbackError(params: URLSearchParams, attempt: SiwcAttempt | null): string | null {
+  if (!attempt || params.get("state") !== attempt.state) return "state_mismatch";
+  const error = params.get("error");
+  if (error) return error;
+  if (!params.get("code")) return "missing_code";
+  return null;
+}

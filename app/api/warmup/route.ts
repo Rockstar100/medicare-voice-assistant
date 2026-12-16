@@ -1,11 +1,16 @@
 import { NextResponse } from "next/server";
+import { resolveEmbeddingProvider } from "@/lib/providers/config";
 import { initializeVectorStore } from "@/lib/rag/vector-store";
 
 /**
- * Warmup endpoint to precompute embeddings at startup
- * This can be called by deployment hooks or health checks
+ * Warmup endpoint to precompute embeddings at startup.
+ * This can be called by deployment hooks. It does nothing when embeddings are not configured.
  */
 export async function GET() {
+  const embeddings = resolveEmbeddingProvider();
+  if (!embeddings.ok) {
+    return NextResponse.json({ success: false, status: embeddings.status, message: embeddings.message });
+  }
   try {
     await initializeVectorStore();
     return NextResponse.json({
