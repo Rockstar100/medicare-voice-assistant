@@ -1,4 +1,4 @@
-export type ChatProvider = "openai" | "google" | "azure";
+export type ChatProvider = "openai" | "google" | "azure" | "llama";
 export type VoiceProvider = "live" | "browser";
 export type ProviderStatus =
   | "not_configured"
@@ -37,13 +37,33 @@ export function credentialState(value: string | undefined): "missing" | "placeho
 function keyFor(provider: ChatProvider, env: EnvLike): string | undefined {
   if (provider === "openai") return env.OPENAI_API_KEY;
   if (provider === "azure") return env.AZURE_OPENAI_API_KEY;
+  if (provider === "llama") return env.LLAMA_API_KEY;
   return env.GOOGLE_API_KEY;
 }
 
 function credentialName(provider: ChatProvider): string {
   if (provider === "openai") return "OPENAI_API_KEY";
   if (provider === "azure") return "AZURE_OPENAI_API_KEY";
+  if (provider === "llama") return "LLAMA_API_KEY";
   return "GOOGLE_API_KEY";
+}
+
+/** OpenAI-compatible Llama base URL. Local servers may use http on 127.0.0.1 or localhost. */
+export function llamaBaseUrl(env: EnvLike = process.env): string | null {
+  const raw = env.LLAMA_BASE_URL?.trim().replace(/\/$/, "");
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    const local = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+    if (url.protocol === "https:" || (url.protocol === "http:" && local)) return raw;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function llamaModel(env: EnvLike = process.env): string {
+  return env.LLAMA_MODEL?.trim() || "llama-3.3-70b";
 }
 
 export function azureChatModels(env: EnvLike = process.env): string[] {
@@ -97,11 +117,20 @@ function resolveNamed(
       };
     }
   }
+  if (provider === "llama" && !llamaBaseUrl(env)) {
+    return {
+      ok: false,
+      status: "invalid_credential",
+      message: "LLAMA_BASE_URL must be an https Llama endpoint, or http://127.0.0.1 for a local server.",
+    };
+  }
   return { ok: true, provider, credential: keyFor(provider, env)!.trim() };
 }
 
+const CHAT_PROVIDERS = ["azure", "openai", "google", "llama"] as const;
+
 function configuredChatProviders(env: EnvLike): ChatProvider[] {
-  return (["azure", "openai", "google"] as const).filter((provider) => resolveNamed(provider, env).ok);
+  return CHAT_PROVIDERS.filter((provider) => resolveNamed(provider, env).ok);
 }
 
 /**
@@ -110,14 +139,14 @@ function configuredChatProviders(env: EnvLike): ChatProvider[] {
  */
 export function resolveChatProvider(env: EnvLike = process.env): ResolvedProvider | ProviderConfigError {
   const requested = env.CHAT_PROVIDER?.trim().toLowerCase();
-  if (requested === "openai" || requested === "google" || requested === "azure") {
+  if (requested === "openai" || requested === "google" || requested === "azure" || requested === "llama") {
     return resolveNamed(requested, env);
   }
   if (requested) {
     return {
       ok: false,
       status: "invalid_credential",
-      message: "CHAT_PROVIDER must be azure, openai, or google.",
+      message: "CHAT_PROVIDER must be azure, openai, google, or llama.",
     };
   }
 
@@ -130,7 +159,7 @@ export function resolveChatProvider(env: EnvLike = process.env): ResolvedProvide
     };
   }
   if (ready.length === 1) return resolveNamed(ready[0], env);
-  for (const provider of ["azure", "openai", "google"] as const) {
+  for (const provider of CHAT_PROVIDERS) {
     const resolved = resolveNamed(provider, env);
     if (!resolved.ok && resolved.status === "invalid_credential" && credentialState(keyFor(provider, env)) !== "missing") {
       return resolved;
@@ -139,7 +168,7 @@ export function resolveChatProvider(env: EnvLike = process.env): ResolvedProvide
   return {
     ok: false,
     status: "not_configured",
-    message: "No chat provider is configured. Set OPENAI_API_KEY, GOOGLE_API_KEY, or the Azure OpenAI settings.",
+    message: "No chat provider is configured. Set OPENAI_API_KEY, GOOGLE_API_KEY, Azure OpenAI, or Llama.",
   };
 }
 
@@ -147,7 +176,7 @@ export function resolveEmbeddingProvider(env: EnvLike = process.env): ResolvedPr
   const requested = env.EMBEDDING_PROVIDER?.trim().toLowerCase();
   if (requested === "openai" || requested === "google") return resolveNamed(requested, env);
   if (requested) {
-    return { ok: false, status: "invalid_credential", message: "EMBEDDING_PROVIDER must be openai or google." };
+    return { ok: false, status: "invalid_credential", message: "EMBEDDING_PROVIDER must be openai or google. Llama is for chat." };
   }
   const openai = resolveNamed("openai", env);
   const google = resolveNamed("google", env);
@@ -220,7 +249,7 @@ export function statusLabel(status: ProviderStatus): string {
     case "not_configured":
       return "Not configured";
     case "configured_unverified":
-      return "Configured, not verified";
+      return "Saved. A live check has not been run.";
     case "verified":
       return "Verified";
     case "invalid_credential":

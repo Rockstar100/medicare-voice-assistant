@@ -477,6 +477,7 @@ describe("receptionist booking and voice", () => {
     process.env.OPENAI_API_KEY = "sk-clinic";
     const hosted = evaluateSiwc(process.env, "medicare.example");
     expect(hosted.available).toBe(false);
+    if (!hosted.available) expect(hosted.reason).not.toMatch(/public site/i);
     const fetchImpl = vi.fn();
     await expect(
       sendPlanText({
@@ -489,12 +490,15 @@ describe("receptionist booking and voice", () => {
     ).rejects.toThrow(/not_connected/);
     expect(fetchImpl).not.toHaveBeenCalled();
 
-    delete process.env.VERCEL;
-    delete process.env.VERCEL_ENV;
     process.env.CHATGPT_PLAN_USAGE = "local";
     process.env.SIWC_ENCRYPTION_KEY = "local-secret";
+    expect(evaluateSiwc(process.env, "127.0.0.1:3000").available).toBe(true);
+    expect(evaluateSiwc(process.env, "medicare-voice-assistant.vercel.app").available).toBe(true);
+    delete process.env.VERCEL;
+    delete process.env.VERCEL_ENV;
     expect(evaluateSiwc(process.env, "localhost:3000").available).toBe(false);
     expect(evaluateSiwc(process.env, "127.0.0.1:3000").available).toBe(true);
+    expect(evaluateSiwc(process.env, "medicare-voice-assistant.vercel.app").available).toBe(true);
     expect(capabilityReport(process.env, "127.0.0.1:3000").voiceUsesPlan).toBe(false);
     expect(capabilityReport(process.env, "127.0.0.1:3000").embeddingsUsePlan).toBe(false);
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { resolveChatProvider, resolveEmbeddingProvider } from "../../lib/providers/config";
 import { getAvailableProvider } from "../../lib/rag/llm";
 import {
   getGoogleEmbeddingModel,
@@ -14,6 +15,9 @@ const MODEL_VARS = [
   "AZURE_OPENAI_API_KEY",
   "AZURE_OPENAI_ENDPOINT",
   "AZURE_OPENAI_MODELS",
+  "LLAMA_API_KEY",
+  "LLAMA_BASE_URL",
+  "LLAMA_MODEL",
   "GOOGLE_MODEL",
   "GOOGLE_FALLBACK_MODEL",
   "GOOGLE_EMBEDDING_MODEL",
@@ -60,6 +64,26 @@ describe("Provider and model selection", () => {
   it("defaults to the documented OpenAI chat and embedding models", () => {
     expect(getOpenAIModel()).toBe("gpt-6-luna");
     expect(getOpenAIEmbeddingModel()).toBe("text-embedding-3-small");
+  });
+
+  it("uses Llama when that provider and a base URL are set", () => {
+    process.env.CHAT_PROVIDER = "llama";
+    process.env.LLAMA_API_KEY = "test-llama-key";
+    process.env.LLAMA_BASE_URL = "http://127.0.0.1:11434/v1";
+    process.env.LLAMA_MODEL = "llama-3.3-70b";
+    process.env.OPENAI_API_KEY = "test-openai-key";
+    expect(getAvailableProvider()).toBe("llama");
+    const resolved = resolveChatProvider();
+    expect(resolved.ok && resolved.provider).toBe("llama");
+  });
+
+  it("rejects a public http Llama address and Llama embeddings", () => {
+    process.env.CHAT_PROVIDER = "llama";
+    process.env.LLAMA_API_KEY = "test-llama-key";
+    process.env.LLAMA_BASE_URL = "http://llama.example/v1";
+    expect(resolveChatProvider().ok).toBe(false);
+    process.env.EMBEDDING_PROVIDER = "llama";
+    expect(resolveEmbeddingProvider().ok).toBe(false);
   });
 
   it("uses Azure when that provider and its models are set", () => {

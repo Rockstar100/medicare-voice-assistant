@@ -19,12 +19,12 @@ A voice-enabled receptionist for a healthcare clinic. Patients talk to it in the
 
 The clinic is fictional. This demo is not for real patients and is not a HIPAA claim.
 
-See `docs/AUDIT.md`, `docs/PROVIDERS.md`, and `docs/DEPLOYMENT.md`. Live GPT-Live audio is blocked until `OPENAI_API_KEY` is set. Hosted ChatGPT plan usage is not available.
+See `docs/AUDIT.md`, `docs/PROVIDERS.md`, and `docs/DEPLOYMENT.md`. Live GPT-Live audio is blocked until `OPENAI_API_KEY` is set. Your own ChatGPT plan can be used at `http://127.0.0.1` and on the Vercel clinic with `CHATGPT_PLAN_USAGE=local` and `SIWC_ENCRYPTION_KEY`.
 
 ## Tech stack
 
 - Next.js 16, React 19, TypeScript, Tailwind CSS
-- Google Gemini or OpenAI for chat, selected with `CHAT_PROVIDER`. A second Gemini model runs only when `GOOGLE_FALLBACK_MODEL` is set
+- Azure, Google Gemini, OpenAI, or Llama for chat, selected with `CHAT_PROVIDER`. A second Gemini model runs only when `GOOGLE_FALLBACK_MODEL` is set. Llama needs `LLAMA_API_KEY` and `LLAMA_BASE_URL`.
 - Postgres or PGlite for sessions, proposals, and appointments
 - Web Speech API as the labeled voice fallback; GPT-Live when voice is configured
 - Vitest and Playwright for tests, GitHub Actions for CI
