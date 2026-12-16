@@ -63,6 +63,37 @@ export function extractUserDates(text: string): Set<string> {
   return dates;
 }
 
+/** Clock times only. "Morning" is a preference, not 9:00. */
+export function extractClockTimes(text: string): Set<string> {
+  const times = new Set<string>();
+  const lower = text.toLowerCase();
+
+  for (const match of lower.matchAll(CLOCK_WITH_MERIDIEM)) {
+    const normalized = normalizeTime(match[0]);
+    if (normalized) times.add(normalized);
+  }
+
+  const withoutMeridiem = lower.replace(CLOCK_WITH_MERIDIEM, " ");
+  for (const match of withoutMeridiem.matchAll(CLOCK_24H)) {
+    const normalized = normalizeTime(match[0]);
+    if (normalized) times.add(normalized);
+  }
+
+  if (/\bnoon\b/.test(lower)) times.add("12:00");
+  if (/\bmidnight\b/.test(lower)) times.add("00:00");
+  return times;
+}
+
+export type TimeWindow = "morning" | "afternoon" | "evening";
+
+export function extractTimeWindow(text: string): TimeWindow | null {
+  const lower = text.toLowerCase();
+  if (/\bmorning\b/.test(lower)) return "morning";
+  if (/\bafternoon\b/.test(lower)) return "afternoon";
+  if (/\bevening\b/.test(lower)) return "evening";
+  return null;
+}
+
 export function extractUserTimes(text: string): Set<string> {
   const times = new Set<string>();
   const lower = text.toLowerCase();
@@ -91,24 +122,51 @@ export function extractUserTimes(text: string): Set<string> {
   return times;
 }
 
+function messageHasPair(text: string, date: string, time: string): boolean {
+  return extractUserDates(text).has(date) && extractClockTimes(text).has(time);
+}
+
+/**
+ * A date and a time count only when the same user message said both,
+ * or the current message supplies the one piece the previous user message was missing.
+ * Dates and times from unrelated earlier turns are not combined.
+ * "Morning" does not count as 9:00.
+ */
 export function isBookingGrounded(
   currentMessage: string,
   history: GroundingMessage[],
   args: { date?: string; time?: string }
 ): boolean {
   if (!args.date || !args.time) return false;
+  if (/\b(morning|afternoon|evening)\b/i.test(args.time) && !/\d/.test(args.time)) return false;
 
-  const userText = [
-    ...history.filter((message) => message.role === "user").map((message) => message.content),
-    currentMessage,
-  ].join(" ");
-
-  const statedDates = extractUserDates(userText);
-  const statedTimes = extractUserTimes(userText);
   const requestedDate = parseRelativeDate(args.date);
   const requestedTime = normalizeTime(args.time);
-
   if (!requestedDate || !requestedTime) return false;
 
-  return statedDates.has(requestedDate) && statedTimes.has(requestedTime);
+  const userMessages = [
+    ...history.filter((message) => message.role === "user").map((message) => message.content),
+    currentMessage,
+  ];
+
+  if (userMessages.some((message) => messageHasPair(message, requestedDate, requestedTime))) {
+    return true;
+  }
+
+  if (userMessages.length < 2) return false;
+  const previous = userMessages[userMessages.length - 2];
+  const current = userMessages[userMessages.length - 1];
+  const previousDates = extractUserDates(previous);
+  const currentDates = extractUserDates(current);
+  const previousTimes = extractClockTimes(previous);
+  const currentTimes = extractClockTimes(current);
+
+  const dateFromCurrent = currentDates.has(requestedDate);
+  const timeFromCurrent = currentTimes.has(requestedTime);
+  const dateFromPrevious =
+    currentDates.size === 0 && previousDates.size === 1 && previousDates.has(requestedDate);
+  const timeFromPrevious =
+    currentTimes.size === 0 && previousTimes.size === 1 && previousTimes.has(requestedTime);
+
+  return (dateFromCurrent || dateFromPrevious) && (timeFromCurrent || timeFromPrevious) && (dateFromCurrent || timeFromCurrent);
 }

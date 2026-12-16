@@ -79,16 +79,16 @@ describe("Tool Handling", () => {
 
     expect(response.status).toBe(200);
     expect(data.actionTaken).toMatchObject({
-      type: "appointment",
+      type: "proposal",
       data: {
         patientName: "John Doe",
         date: "2026-12-15",
         time: "09:00",
         reason: "checkup",
-        bookingId: expect.stringMatching(/^APT-/),
       },
     });
-    expect(data.response).toContain("booked your appointment");
+    expect(data.response).toContain("Shall I book it?");
+    expect(data.response).not.toContain("You're booked");
   });
 
   it("should refuse a booking time the user did not say", async () => {

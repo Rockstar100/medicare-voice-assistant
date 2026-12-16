@@ -103,8 +103,26 @@ describe("Chat API", () => {
     const data = await response.json();
 
     expect(response.status).toBe(200);
-    expect(data.response).toContain("booked your appointment");
+    expect(data.response).toContain("Shall I book it?");
     expect(data.actionTaken).toMatchObject({
+      type: "proposal",
+      data: {
+        patientName: "John Smith",
+        date: "2026-12-15",
+        time: "09:00",
+      },
+    });
+
+    const session = response.headers.get("set-cookie")?.match(/medicare_session=([^;]+)/)?.[1];
+    const yesRequest = new NextRequest("http://localhost:3000/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ message: "yes" }),
+    });
+    if (session) yesRequest.cookies.set("medicare_session", session);
+    const yes = await POST(yesRequest);
+    const booked = await yes.json();
+    expect(booked.response).toContain("You're booked");
+    expect(booked.actionTaken).toMatchObject({
       type: "appointment",
       data: {
         patientName: "John Smith",

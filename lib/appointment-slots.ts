@@ -39,6 +39,17 @@ function getNow(): Date {
   return clockOverride ? new Date(clockOverride) : new Date();
 }
 
+/** Milliseconds for the injectable test clock, or the real clock. */
+export function getClockMs(): number {
+  return getNow().getTime();
+}
+
+/** The scheduled slot at this clinic date and time, or null if the clinic is closed then. */
+export function lookupSlot(date: string, time: string): AppointmentSlot | null {
+  if (!isValidDateString(date) || !/^\d{2}:\d{2}$/.test(time)) return null;
+  return slotsForDate(date).find((slot) => slot.time === time) ?? null;
+}
+
 /** Today's date in the clinic timezone. */
 export function getClinicToday(): string {
   return getClinicNow(getNow()).date;

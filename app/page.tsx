@@ -16,15 +16,16 @@ interface Message {
   role: "user" | "assistant";
   content: string;
   sources?: string[];
-  /** Set on the assistant message that confirmed a booking; shown inline under it. */
+  /** Set on the assistant message that offered or confirmed a booking. */
   appointment?: AppointmentData;
+  offered?: boolean;
   /** True until this user turn is actually sent. */
   pending?: boolean;
   timestamp: Date;
 }
 
 interface ActionTaken {
-  type: "appointment" | "transfer";
+  type: "appointment" | "proposal" | "transfer";
   data: Record<string, string>;
 }
 
@@ -230,6 +231,7 @@ export default function Home() {
     try {
       const response = await fetch("/api/chat", {
         method: "POST",
+        credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           message: next.text,
@@ -255,7 +257,10 @@ export default function Home() {
         content: data.response,
         sources: data.sources,
         appointment:
-          action?.type === "appointment" ? (action.data as unknown as AppointmentData) : undefined,
+          action?.type === "appointment" || action?.type === "proposal"
+            ? (action.data as unknown as AppointmentData)
+            : undefined,
+        offered: action?.type === "proposal",
         timestamp: new Date(),
       };
       const index = historyRef.current.findIndex((message) => message.id === next.id);
@@ -556,6 +561,7 @@ export default function Home() {
                     {message.appointment && (
                       <AppointmentCard
                         appointment={message.appointment}
+                        offered={message.offered}
                         onRequestChange={(text) => handleUserSpeechRef.current(text)}
                       />
                     )}

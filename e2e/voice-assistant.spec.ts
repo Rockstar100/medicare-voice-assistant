@@ -496,6 +496,60 @@ test.describe("MediCare Voice Assistant E2E", () => {
     await expect(page.getByText(/Monday through Friday/i).last()).toBeVisible({ timeout: 5000 });
   });
 
+  test("shows an offer as not booked until the patient agrees", async ({ page }) => {
+    await page.route("**/api/chat", async (route) => {
+      const message = String(route.request().postDataJSON()?.message || "");
+      const agreed = message.toLowerCase() === "yes";
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          response: agreed
+            ? "You're booked. Your confirmation is on screen."
+            : "There's an opening with Dr. Sarah Johnson on Tuesday, December 15 at 9:00 AM, for John Doe. Shall I book it?",
+          sources: [],
+          actionTaken: agreed
+            ? {
+                type: "appointment",
+                data: {
+                  patientName: "John Doe",
+                  date: "2026-12-15",
+                  time: "09:00",
+                  reason: "checkup",
+                  doctor: "Dr. Sarah Johnson",
+                  bookingId: "APT-OFFER-TEST",
+                },
+              }
+            : {
+                type: "proposal",
+                data: {
+                  patientName: "John Doe",
+                  date: "2026-12-15",
+                  time: "09:00",
+                  reason: "checkup",
+                  doctor: "Dr. Sarah Johnson",
+                },
+              },
+        }),
+      });
+    });
+
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+    const input = page.getByLabel("Type your question");
+    await input.fill("Book appointment for John Doe on December 15 at 9am for checkup");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByTestId("proposal-card")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole("heading", { name: "Not booked yet" })).toBeVisible();
+    await expect(page.getByText("Appointment confirmed")).toHaveCount(0);
+
+    await input.fill("yes");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByTestId("appointment-card")).toBeVisible({ timeout: 5000 });
+    await expect(page.getByText("Appointment confirmed")).toBeVisible();
+    await expect(page.getByText("APT-OFFER-TEST")).toBeVisible();
+  });
+
   test("sends edited booking details as a follow-up the patient can see", async ({ page }) => {
     await page.goto("/");
     await page.waitForLoadState("networkidle");

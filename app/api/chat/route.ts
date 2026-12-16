@@ -7,10 +7,14 @@ import {
   isSlotAvailable,
   isPastDate,
   getClinicToday,
+  getClockMs,
   bookSlot,
   findAlternativeSlots,
+  lookupSlot,
 } from "@/lib/appointment-slots";
-import { isBookingGrounded } from "@/lib/booking-grounding";
+import { applyBookingTurn, toolMatchesDraft, type BookingProposal, type BookingState } from "@/lib/booking-turn";
+import { getBookingState, saveBookingState } from "@/lib/booking-sessions";
+import { formatBookedSlot } from "@/lib/format-slot";
 import { CLINIC_TIMEZONE } from "@/lib/clinic-schedule";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
@@ -126,6 +130,43 @@ interface ToolCall {
 }
 
 const MAX_MESSAGE_LENGTH = 1000;
+const SESSION_COOKIE = "medicare_session";
+
+function readSessionId(request: NextRequest): string {
+  const existing = request.cookies.get(SESSION_COOKIE)?.value;
+  if (existing && /^[0-9a-f-]{36}$/i.test(existing)) return existing;
+  return crypto.randomUUID();
+}
+
+function jsonWithSession(sessionId: string, body: unknown, status = 200) {
+  const response = NextResponse.json(body, { status });
+  response.cookies.set(SESSION_COOKIE, sessionId, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 12,
+  });
+  return response;
+}
+
+function askFor(prompt: "day" | "time" | "clock" | "which" | "expired", state: BookingState): string {
+  if (prompt === "day") return "Sure. What day would work for you?";
+  if (prompt === "expired") return "That offer expired. What day would work for you?";
+  if (prompt === "which") return "Which day and time did you mean?";
+  if (prompt === "clock") {
+    return "Morning or afternoon is a preference, not a time I can book. What time would work?";
+  }
+  if (state.draft.date) {
+    const label = formatBookedSlot(state.draft.date, "12:00").dateLabel;
+    return `${label}. What time would work for you?`;
+  }
+  return "What time would work for you?";
+}
+
+function offerSentence(proposal: BookingProposal): string {
+  const when = formatBookedSlot(proposal.date, proposal.time);
+  return `There's an opening with ${proposal.doctor} on ${when.dateLabel} at ${when.timeLabel}, for ${proposal.patientName}. Shall I book it?`;
+}
 
 export async function POST(request: NextRequest) {
   const limit = checkRateLimit(request, RATE_LIMIT);
@@ -144,6 +185,60 @@ export async function POST(request: NextRequest) {
     }
 
     // Log only metadata. Messages and booking details can contain personal health information.
+    const sessionId = readSessionId(request);
+    const bookingState = applyBookingTurn(getBookingState(sessionId), message, getClockMs());
+    saveBookingState(sessionId, bookingState.state);
+
+    if (bookingState.effect.type === "ask") {
+      return jsonWithSession(sessionId, {
+        response: askFor(bookingState.effect.prompt, bookingState.state),
+        sources: [],
+        actionTaken: null,
+      });
+    }
+
+    if (bookingState.effect.type === "confirm") {
+      const proposal = bookingState.effect.proposal;
+      if (!proposal.appointmentId) {
+        if (!isSlotAvailable(proposal.date, proposal.time)) {
+          bookingState.state.proposal = null;
+          saveBookingState(sessionId, bookingState.state);
+          return jsonWithSession(sessionId, {
+            response: "That time is no longer available. What day would work instead?",
+            sources: [],
+            actionTaken: null,
+          });
+        }
+        const booked = bookSlot(proposal.date, proposal.time, proposal.patientName, proposal.reason);
+        if (!booked.success || !booked.appointmentId) {
+          return jsonWithSession(sessionId, {
+            response: "I could not confirm that booking. What day would work instead?",
+            sources: [],
+            actionTaken: null,
+          });
+        }
+        proposal.appointmentId = booked.appointmentId;
+        bookingState.state.proposal = proposal;
+        saveBookingState(sessionId, bookingState.state);
+      }
+
+      return jsonWithSession(sessionId, {
+        response: "You're booked. Your confirmation is on screen.",
+        sources: [],
+        actionTaken: {
+          type: "appointment",
+          data: {
+            patientName: proposal.patientName,
+            date: proposal.date,
+            time: proposal.time,
+            reason: proposal.reason,
+            doctor: proposal.doctor,
+            bookingId: proposal.appointmentId,
+          },
+        },
+      });
+    }
+
     console.log("Chat request:", {
       messageLength: message.length,
       historyLength: conversationHistory?.length || 0,
@@ -189,9 +284,9 @@ export async function POST(request: NextRequest) {
           if (!args.reason) missing.push("reason for visit");
 
           finalResponse = `I need a bit more information to book your appointment. Could you please provide ${missing.join(", ")}?`;
-        } else if (!isBookingGrounded(message, boundedHistory, args)) {
-          // Model made up date/time - ask for them
-          finalResponse = "I want to make sure I book the right time for you. What date and time would you prefer for your appointment?";
+        } else if (!toolMatchesDraft(bookingState.state, args)) {
+          finalResponse =
+            "I want to make sure I book the right time for you. What date and time would you prefer for your appointment?";
         } else {
           // Parse date and time
           const concreteDate = parseRelativeDate(args.date);
@@ -205,44 +300,35 @@ export async function POST(request: NextRequest) {
           } else {
             // Check if slot is available
             if (isSlotAvailable(concreteDate, concreteTime)) {
-              // Book the slot
-              const bookingResult = bookSlot(concreteDate, concreteTime, args.patientName, args.reason);
-
-              if (bookingResult.success && bookingResult.appointmentId) {
-                actionTaken = {
-                  type: "appointment",
-                  data: {
-                    patientName: args.patientName,
-                    date: concreteDate,
-                    time: concreteTime,
-                    reason: args.reason,
-                    bookingId: bookingResult.appointmentId,
-                  },
-                };
-
-                // Format date and time for display
-                const dateObj = new Date(concreteDate + "T" + concreteTime);
-                const dateStr = dateObj.toLocaleDateString("en-US", {
-                  weekday: "long",
-                  month: "long",
-                  day: "numeric",
-                });
-                const timeStr = dateObj.toLocaleTimeString("en-US", {
-                  hour: "numeric",
-                  minute: "2-digit",
-                  hour12: true,
-                });
-
-                finalResponse = `Perfect! I've booked your appointment for ${args.patientName} on ${dateStr} at ${timeStr} for ${args.reason}. Your confirmation number is ${bookingResult.appointmentId}. Is there anything else I can help you with?`;
-              } else {
+              const slot = lookupSlot(concreteDate, concreteTime);
+              if (!slot) {
                 finalResponse =
-                  "I'm sorry, I encountered an error while booking your appointment. Let me transfer you to our front desk staff who can assist you.";
+                  "I want to make sure I book the right time for you. What date and time would you prefer for your appointment?";
+              } else {
+                const proposal: BookingProposal = {
+                  id: crypto.randomUUID(),
+                  revision: bookingState.state.revision,
+                  patientName: args.patientName,
+                  date: concreteDate,
+                  time: concreteTime,
+                  reason: args.reason,
+                  doctor: slot.doctor,
+                  expiresAt: getClockMs() + 10 * 60 * 1000,
+                };
+                bookingState.state.proposal = proposal;
+                saveBookingState(sessionId, bookingState.state);
                 actionTaken = {
-                  type: "transfer",
+                  type: "proposal",
                   data: {
-                    reason: "Booking system error",
+                    patientName: proposal.patientName,
+                    date: proposal.date,
+                    time: proposal.time,
+                    reason: proposal.reason,
+                    doctor: proposal.doctor,
+                    proposalId: proposal.id,
                   },
                 };
+                finalResponse = offerSentence(proposal);
               }
             } else {
               // Slot not available, find alternatives. If the requested date is
@@ -290,7 +376,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({
+    return jsonWithSession(sessionId, {
       response: finalResponse,
       sources,
       actionTaken,

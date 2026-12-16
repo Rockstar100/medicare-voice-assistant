@@ -8,16 +8,18 @@ export interface AppointmentData {
   date: string;
   time: string;
   reason: string;
-  bookingId: string;
+  bookingId?: string;
+  doctor?: string;
 }
 
 interface AppointmentCardProps {
   appointment: AppointmentData;
+  offered?: boolean;
   disabled?: boolean;
   onRequestChange: (message: string) => void;
 }
 
-export function AppointmentCard({ appointment, disabled, onRequestChange }: AppointmentCardProps) {
+export function AppointmentCard({ appointment, offered, disabled, onRequestChange }: AppointmentCardProps) {
   const [editing, setEditing] = useState(false);
   const [patientName, setPatientName] = useState(appointment.patientName);
   const [date, setDate] = useState(appointment.date);
@@ -40,10 +42,16 @@ export function AppointmentCard({ appointment, disabled, onRequestChange }: Appo
 
   return (
     <div
-      className="mt-3 bg-green-50 border border-green-200 text-green-950 px-4 py-3 rounded-lg"
-      data-testid="appointment-card"
+      className={`mt-3 px-4 py-3 rounded-lg border ${
+        offered
+          ? "bg-amber-50 border-amber-200 text-amber-950"
+          : "bg-green-50 border-green-200 text-green-950"
+      }`}
+      data-testid={offered ? "proposal-card" : "appointment-card"}
     >
-      <h3 className="font-semibold mb-2">Appointment confirmed</h3>
+      <h3 className="font-semibold mb-2">
+        {offered ? "Not booked yet" : "Appointment confirmed"}
+      </h3>
       <div className="space-y-1 text-sm">
         <p>
           <strong>Patient:</strong> {appointment.patientName}
@@ -53,18 +61,27 @@ export function AppointmentCard({ appointment, disabled, onRequestChange }: Appo
         </p>
         <p>
           <strong>Time:</strong> {formatted.timeLabel}
-          <span className="text-green-800"> (clinic local time)</span>
+          <span className="opacity-80"> (clinic local time)</span>
         </p>
+        {appointment.doctor && (
+          <p>
+            <strong>Clinician:</strong> {appointment.doctor}
+          </p>
+        )}
         <p>
           <strong>Reason:</strong> {appointment.reason}
         </p>
-        <p className="pt-2 border-t border-green-300">
-          <strong>Confirmation Number:</strong>{" "}
-          <span className="font-mono text-base">{appointment.bookingId}</span>
-        </p>
+        {offered ? (
+          <p className="pt-2 border-t border-amber-300">Say yes to book this. It is not booked yet.</p>
+        ) : (
+          <p className="pt-2 border-t border-green-300">
+            <strong>Confirmation Number:</strong>{" "}
+            <span className="font-mono text-base">{appointment.bookingId}</span>
+          </p>
+        )}
       </div>
 
-      {editing ? (
+      {!offered && editing ? (
         <form onSubmit={submitChange} className="mt-3 space-y-2">
           <label className="block text-xs font-medium">
             Patient name
@@ -116,13 +133,15 @@ export function AppointmentCard({ appointment, disabled, onRequestChange }: Appo
           </div>
         </form>
       ) : (
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          className="mt-3 text-xs font-medium text-green-900 underline-offset-2 hover:underline"
-        >
-          Change these details
-        </button>
+        !offered && (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="mt-3 text-xs font-medium text-green-900 underline-offset-2 hover:underline"
+          >
+            Change these details
+          </button>
+        )
       )}
     </div>
   );
