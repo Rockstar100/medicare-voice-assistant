@@ -6,6 +6,7 @@
 
 import fs from "fs";
 import path from "path";
+import { resetBookingSessions } from "./booking-sessions";
 
 interface BookingRecord {
   date: string;
@@ -150,6 +151,7 @@ export function getBookingStore(filePath?: string): BookingStore {
 // For testing
 export function resetBookingStore(): void {
   storeInstance = null;
+  resetBookingSessions();
 }
 
 // For testing: create an isolated store with custom path

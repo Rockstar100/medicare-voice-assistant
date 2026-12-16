@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MediCare Voice Assistant - AI Healthcare Bot Demo",
-  description: "Voice-enabled AI assistant for healthcare clinic support, powered by RAG and LLMs",
+  title: "MediCare Voice Assistant",
+  description: "AI receptionist for MediCare Clinic. Ask about hours, insurance, and appointments.",
 };
 
 export default function RootLayout({

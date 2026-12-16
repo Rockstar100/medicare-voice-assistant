@@ -233,6 +233,42 @@ export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
 }
 
 /**
+ * Turn a SpeechSynthesis error code into a message a patient can act on.
+ * Returns null for codes that are not worth showing (we canceled or interrupted).
+ */
+export function describeSpeechError(code: string): string | null {
+  switch (code) {
+    case "canceled":
+    case "interrupted":
+      return null;
+    case "not-allowed":
+      return "Your browser blocked spoken replies. Click the Replay button on a reply to hear it.";
+    case "synthesis-failed":
+    case "synthesis-unavailable":
+    case "audio-hardware":
+    case "language-unavailable":
+    case "voice-unavailable":
+      return "Spoken replies could not play in this browser, so they are turned off. You can still read the answers.";
+    default:
+      return "Spoken replies could not play. You can still read the answer, or click Replay to try again.";
+  }
+}
+
+/** Engine failures will not recover until the browser can speak, so voice replies turn off. */
+export function speechErrorDisablesVoice(code: string): boolean {
+  switch (code) {
+    case "synthesis-failed":
+    case "synthesis-unavailable":
+    case "audio-hardware":
+    case "language-unavailable":
+    case "voice-unavailable":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
  * Turn a SpeechRecognition error code into a message a patient can act on.
  * Returns null for codes that are not worth showing (silence, user stopped).
  */

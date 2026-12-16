@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Mic, MicOff, PhoneOff, Square, Volume2, VolumeX } from "lucide-react";
-import { describeMicError, createSpeaker, type Speaker } from "@/lib/speech";
+import { describeMicError, describeSpeechError, speechErrorDisablesVoice, createSpeaker, type Speaker } from "@/lib/speech";
 import { createRecognitionBinding, type RecognitionLike } from "@/lib/voice/recognition";
 import { createTurnQueue } from "@/lib/voice/turn-queue";
 import { interruptPlayback, mayPlay, type Playback } from "@/lib/voice/playback";
@@ -71,6 +71,7 @@ export default function Home() {
   const handlersRef = useRef<(text: string) => void>(() => {});
   const panelRef = useRef<HTMLDivElement | null>(null);
   const liveRef = useRef<{ close: () => void } | null>(null);
+  const voiceRepliesRef = useRef(true);
 
   useEffect(() => {
     fetch("/api/health")
@@ -106,9 +107,13 @@ export default function Home() {
   }, [lines, caption, task]);
 
   const speak = useCallback((text: string) => {
+    if (!voiceRepliesRef.current) return;
     const generation = playbackRef.current.generation;
     const speaker = speakerRef.current;
-    if (!speaker?.isSupported()) return;
+    if (!speaker?.isSupported()) {
+      setError("Spoken replies are not available in this browser. You can still read the answers.");
+      return;
+    }
     speaker.speak(text, {
       onStart: () => {
         if (mayPlay(playbackRef.current, generation)) setSpeaking(true);
@@ -116,7 +121,13 @@ export default function Home() {
       onEnd: () => {
         if (mayPlay(playbackRef.current, generation)) setSpeaking(false);
       },
-      onError: () => setSpeaking(false),
+      onError: (reason) => {
+        setSpeaking(false);
+        const message = describeSpeechError(reason);
+        if (!message) return;
+        setError(message);
+        if (speechErrorDisablesVoice(reason)) voiceRepliesRef.current = false;
+      },
     });
   }, []);
 
@@ -393,6 +404,14 @@ export default function Home() {
             });
           }} aria-pressed={muted} aria-label={muted ? "Unmute microphone" : "Mute microphone"}>
             {muted ? <MicOff className="inline h-4 w-4" aria-hidden /> : <Mic className="inline h-4 w-4" aria-hidden />} Mute
+          </button>
+          <button type="button" className="min-h-11 rounded-full border px-4" onClick={() => {
+            const last = [...lines].reverse().find((line) => line.role === "assistant");
+            if (!last) return;
+            voiceRepliesRef.current = true;
+            speak(last.content);
+          }} aria-label="Replay last reply">
+            Replay
           </button>
           <button type="button" className="min-h-11 rounded-full border px-4" onClick={() => interruptPlayback(playbackRef.current)} aria-label="Stop speaking">
             <Square className="inline h-4 w-4" aria-hidden /> Stop speaking

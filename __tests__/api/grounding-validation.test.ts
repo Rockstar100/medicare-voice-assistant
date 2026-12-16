@@ -160,17 +160,33 @@ describe("isBookingGrounded matches the model's date and time to the user", () =
     ).toBe(false);
   });
 
-  it("does not treat morning as permission to book 9:00", () => {
+  it("does not treat morning as 9:00 or zip a date and time from unrelated turns", () => {
     expect(
-      isBookingGrounded("for a checkup", [
-        { role: "user", content: "My name is John Smith" },
-        { role: "assistant", content: "What day works?" },
-        { role: "user", content: "Tuesday morning would be perfect" },
-      ], {
+      isBookingGrounded("Tuesday morning would be perfect", [], {
         date: "2026-12-15",
         time: "09:00",
       })
     ).toBe(false);
+
+    expect(
+      isBookingGrounded("at 2pm", [
+        { role: "user", content: "Monday works" },
+        { role: "assistant", content: "What time?" },
+        { role: "user", content: "Actually tell me about parking" },
+      ], {
+        date: "2026-12-14",
+        time: "14:00",
+      })
+    ).toBe(false);
+  });
+
+  it("lets the current message finish the immediately previous date or time", () => {
+    expect(
+      isBookingGrounded("at 9am", [{ role: "user", content: "Tuesday works" }], {
+        date: "2026-12-15",
+        time: "09:00",
+      })
+    ).toBe(true);
   });
 
   it("does not let an assistant message supply the time", () => {
