@@ -31,7 +31,8 @@ test.describe("MediCare receptionist", () => {
     await expect(input).toBeEnabled();
     await input.fill("What are your hours?");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByText(/Monday/).first()).toBeVisible();
+    // The reply writer may say "weekdays" instead of "Monday through Friday".
+    await expect(page.getByText(/8:00 AM/).first()).toBeVisible();
     await expect(input).toBeEnabled();
   });
 

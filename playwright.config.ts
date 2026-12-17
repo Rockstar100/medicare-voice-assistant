@@ -1,6 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
 const port = process.env.E2E_PORT || "3000";
+// A fresh database per run, so bookings from an earlier run cannot take the slots. Workers inherit this value.
+process.env.E2E_RUN ??= String(Date.now());
 
 export default defineConfig({
   testDir: "./e2e",
@@ -36,7 +38,7 @@ export default defineConfig({
     timeout: 120 * 1000,
     env: {
       ...process.env,
-      DATABASE_URL: process.env.DATABASE_URL || "pglite:./data/e2e",
+      DATABASE_URL: process.env.DATABASE_URL || `pglite:./data/e2e-${process.env.E2E_RUN}`,
     },
   },
 });
