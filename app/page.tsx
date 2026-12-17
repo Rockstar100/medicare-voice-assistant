@@ -11,6 +11,7 @@ import { AccountBar } from "@/app/components/account-bar";
 import { visitLabel } from "@/lib/clinic/catalog";
 import { normalizeBookingTime } from "@/lib/booking/clock";
 import { spokenOpening } from "@/lib/voice/say";
+import { createStudioPlayer, type StudioPlayer } from "@/lib/voice/studio-player";
 
 interface Card {
   kind: string;
@@ -42,7 +43,7 @@ interface Visit {
 
 interface Health {
   chat?: { provider?: string; model?: string; label?: string; status?: string; message?: string };
-  voice?: { provider?: string; label?: string; naturalVoice?: boolean; message?: string };
+  voice?: { provider?: string; label?: string; naturalVoice?: boolean; studioVoice?: boolean; message?: string };
   booking?: { status?: string };
   costEstimate?: string;
   demo?: boolean;
@@ -61,7 +62,9 @@ function setupCopy(health: Health | null) {
         : health?.chat?.message || health?.chat?.label || "Checking chat.";
   const voice = health?.voice?.naturalVoice
     ? "Natural voice is saved. A live call has not been proven from this page."
-    : health?.voice?.provider === "browser" || !health?.voice?.provider
+    : health?.voice?.studioVoice
+      ? "Spoken replies use a natural studio voice, with browser speech as the backup."
+      : health?.voice?.provider === "browser" || !health?.voice?.provider
       ? "Spoken replies use this browser, in English."
       : health.voice.message || health.voice.label || "Checking voice.";
   const booking =
@@ -96,6 +99,9 @@ export default function Home() {
   const detailsRef = useRef({ name: "", date: "", time: "" });
   const sentTimeRef = useRef("");
   const speakerRef = useRef<Speaker | null>(null);
+  const studioRef = useRef<StudioPlayer | null>(null);
+  const studioFailedRef = useRef(false);
+  const healthRef = useRef<Health | null>(null);
   const playbackRef = useRef<Playback>({ generation: 0, cancel: () => undefined });
   const queueRef = useRef(createTurnQueue());
   const bindingRef = useRef(createRecognitionBinding(() => createBrowserRecognition()));
@@ -121,6 +127,7 @@ export default function Home() {
       .then((response) => response.json())
       .then((data: Health) => {
         setHealth(data);
+        healthRef.current = data;
         setConnection(data.voice?.naturalVoice ? "Natural voice available" : "Browser speech fallback");
       })
       .catch(() => setError("The assistant status could not be loaded."));
@@ -129,8 +136,11 @@ export default function Home() {
   useEffect(() => {
     const speaker = createSpeaker();
     speakerRef.current = speaker;
+    const studio = createStudioPlayer();
+    studioRef.current = studio;
     playbackRef.current.cancel = () => {
       speaker.cancel();
+      studio.cancel();
       setSpeaking(false);
     };
     const unlock = () => speaker.prime();
@@ -141,6 +151,7 @@ export default function Home() {
       window.removeEventListener("keydown", unlock);
       bindingRef.current.stop();
       speaker.cancel();
+      studio.cancel();
       liveRef.current?.close();
     };
   }, []);
@@ -173,25 +184,49 @@ export default function Home() {
     if (!voiceRepliesRef.current) return;
     const generation = playbackRef.current.generation;
     const speaker = speakerRef.current;
-    if (!speaker?.isSupported()) {
-      setError("Spoken replies are not available in this browser. You can still read the answers.");
+    const studio = studioRef.current;
+    const browserSpeak = () => {
+      if (!mayPlay(playbackRef.current, generation)) return;
+      if (!speaker?.isSupported()) {
+        setError("Spoken replies are not available in this browser. You can still read the answers.");
+        return;
+      }
+      speaker.speak(text, {
+        onStart: () => {
+          if (mayPlay(playbackRef.current, generation)) setSpeaking(true);
+        },
+        onEnd: () => {
+          if (mayPlay(playbackRef.current, generation)) setSpeaking(false);
+        },
+        onError: (reason) => {
+          setSpeaking(false);
+          const message = describeSpeechError(reason);
+          if (!message) return;
+          setError(message);
+          if (speechErrorDisablesVoice(reason)) voiceRepliesRef.current = false;
+        },
+      });
+    };
+
+    if (healthRef.current?.voice?.studioVoice && studio && !studioFailedRef.current) {
+      void studio
+        .play(text, {
+          onStart: () => {
+            if (mayPlay(playbackRef.current, generation)) setSpeaking(true);
+          },
+          onEnd: () => {
+            if (mayPlay(playbackRef.current, generation)) setSpeaking(false);
+          },
+        })
+        .then((played) => {
+          if (played) return;
+          // One failure turns the studio voice off for this visit, so replies stay quick.
+          studioFailedRef.current = true;
+          browserSpeak();
+        });
       return;
     }
-    speaker.speak(text, {
-      onStart: () => {
-        if (mayPlay(playbackRef.current, generation)) setSpeaking(true);
-      },
-      onEnd: () => {
-        if (mayPlay(playbackRef.current, generation)) setSpeaking(false);
-      },
-      onError: (reason) => {
-        setSpeaking(false);
-        const message = describeSpeechError(reason);
-        if (!message) return;
-        setError(message);
-        if (speechErrorDisablesVoice(reason)) voiceRepliesRef.current = false;
-      },
-    });
+    browserSpeak();
   }, []);
 
   const sendText = useCallback(

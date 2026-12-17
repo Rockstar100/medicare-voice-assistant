@@ -10,6 +10,7 @@ import {
   statusLabel,
 } from "@/lib/providers/config";
 import { capabilityReport } from "@/lib/siwc/adapter";
+import { resolveTts } from "@/lib/voice/tts";
 
 export async function GET(request: Request) {
   const host = request.headers.get("host") || "";
@@ -41,6 +42,7 @@ export async function GET(request: Request) {
       status: voice.status,
       label: statusLabel(voice.status),
       naturalVoice: voice.provider === "live" && voice.status !== "not_configured" && voice.status !== "invalid_credential",
+      studioVoice: resolveTts().ok,
       message: voice.message,
     },
     booking: databaseUrl() ? { status: "configured_unverified" } : { status: "not_configured" },

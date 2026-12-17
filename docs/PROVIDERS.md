@@ -7,6 +7,7 @@ A configured key is `configured_unverified`. Health does not call it connected. 
 | Chat | `CHAT_PROVIDER=azure`, `openai`, `google`, or `llama` | One valid credential may be used. Azure needs `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_MODELS`. Llama needs `LLAMA_API_KEY` and `LLAMA_BASE_URL`. More than one credential without `CHAT_PROVIDER` stays not configured. Receptionist replies are written by that model from clinic facts. There is no scripted reply. |
 | Embeddings | `EMBEDDING_PROVIDER` | Indexes are keyed by model and dimension. A different model is not mixed in. |
 | Voice | `VOICE_PROVIDER=live` or `browser` | Unset stays on the labeled browser fallback even if an OpenAI key exists. |
+| Studio voice | Same vendor as chat. Google and OpenAI are automatic. Azure needs `AZURE_OPENAI_TTS_DEPLOYMENT`. `TTS_PROVIDER=off` disables it. | `POST /api/voice/speak` returns WAV audio. Text goes only to the vendor that already writes the reply. Any failure falls back to browser speech. |
 | GPT-Live | Server `OPENAI_API_KEY` at `POST /v1/live/sessions` | The browser receives only the SDP answer. Realtime events are not sent. |
 | ChatGPT identity | `CHATGPT_PLAN_USAGE=local` and `SIWC_ENCRYPTION_KEY` | Continue with ChatGPT is offered at `http://127.0.0.1` and on `*.vercel.app`. The callback signs that person in as a patient and can use their own plan for text. |
 | ChatGPT plan text | Same local checks, plus the granted scope `chatgpt.tokens.use.direct` | The clinic API key is never a fallback. Plan tokens are not used for voice. |
