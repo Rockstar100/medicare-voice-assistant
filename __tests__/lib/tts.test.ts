@@ -6,13 +6,17 @@ const google = { CHAT_PROVIDER: "google", GOOGLE_API_KEY: "real-looking-key-1234
 afterEach(() => vi.restoreAllMocks());
 
 describe("studio voice", () => {
+  it("is off unless it is asked for", () => {
+    expect(resolveTts(google).ok).toBe(false);
+    expect(resolveTts({ ...google, TTS_PROVIDER: "google" })).toMatchObject({ ok: true, provider: "google" });
+  });
+
   it("uses the same vendor that writes the reply", () => {
-    expect(resolveTts(google)).toMatchObject({ ok: true, provider: "google" });
     expect(resolveTts({ ...google, TTS_PROVIDER: "openai" }).ok).toBe(false);
   });
 
   it("needs an Azure speech deployment before it turns on", () => {
-    const azure = { CHAT_PROVIDER: "azure", AZURE_OPENAI_ENDPOINT: "https://clinic.openai.azure.com", AZURE_OPENAI_API_KEY: "real-looking-key-123456", AZURE_OPENAI_MODELS: '["gpt-5-mini"]' };
+    const azure = { TTS_PROVIDER: "azure", CHAT_PROVIDER: "azure", AZURE_OPENAI_ENDPOINT: "https://clinic.openai.azure.com", AZURE_OPENAI_API_KEY: "real-looking-key-123456", AZURE_OPENAI_MODELS: '["gpt-5-mini"]' };
     expect(resolveTts(azure).ok).toBe(false);
     expect(resolveTts({ ...azure, AZURE_OPENAI_TTS_DEPLOYMENT: "gpt-4o-mini-tts" })).toMatchObject({ ok: true, provider: "azure" });
   });
@@ -41,7 +45,7 @@ describe("studio voice", () => {
       new Response(JSON.stringify({ candidates: [{ content: { parts: [{ inlineData: { data: pcm, mimeType: "audio/L16;codec=pcm;rate=24000" } }] } }] }), { status: 200 })
     );
     vi.stubGlobal("fetch", fetchMock);
-    const wav = await synthesizeSpeech("Hi there", google);
+    const wav = await synthesizeSpeech("Hi there", { ...google, TTS_PROVIDER: "google" });
     expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).not.toContain("key=");
@@ -51,7 +55,7 @@ describe("studio voice", () => {
 
   it("fails clearly so the page can fall back to browser speech", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
-    await expect(synthesizeSpeech("Hi", google)).rejects.toThrow(/failed/);
+    await expect(synthesizeSpeech("Hi", { ...google, TTS_PROVIDER: "google" })).rejects.toThrow(/failed/);
     vi.unstubAllGlobals();
   });
 });

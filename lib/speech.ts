@@ -74,6 +74,24 @@ export function splitIntoChunks(text: string, max = MAX_CHUNK_LENGTH): string[] 
   return chunks;
 }
 
+/**
+ * Browsers ship very different voices. The online "Natural" and "Neural" ones sound close to a person,
+ * the old desktop ones sound robotic, so rank them instead of taking the first English voice.
+ */
+export function voiceScore(v: { name: string; lang: string; localService?: boolean }): number {
+  const name = v.name;
+  let score = 0;
+  if (/natural|neural|online/i.test(name)) score += 100;
+  if (/premium|enhanced|siri/i.test(name)) score += 80;
+  if (/google (us|uk) english/i.test(name)) score += 60;
+  if (/(aria|jenny|sonia|libby|ava|emma|samantha|allison|zoe|serena|karen|moira)/i.test(name)) score += 25;
+  if (/(david|mark|zira|hazel|george|fred|albert|ralph|junior|kathy|bad news|bells|whisper|trinoids|organ|cellos|boing|bubbles|deranged|hysterical|good news|superstar|wobble|jester)|espeak|compact/i.test(name)) score -= 60;
+  if (v.lang === "en-US") score += 10;
+  else if (v.lang === "en-GB" || v.lang === "en-AU" || v.lang === "en-CA") score += 5;
+  if (v.localService) score += 2;
+  return score;
+}
+
 export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
   const getSynth =
     deps.getSynth ??
@@ -95,15 +113,10 @@ export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
   function pickVoice() {
     const synth = getSynth();
     if (!synth) return;
-    const voices = synth.getVoices();
+    const voices = synth.getVoices().filter((v) => v.lang.toLowerCase().startsWith("en"));
     if (voices.length === 0) return;
-    const english = (v: SpeechSynthesisVoice) => v.lang.toLowerCase().startsWith("en");
-    voice =
-      voices.find((v) => english(v) && /samantha|aria|jenny|google us english|natural|neural/i.test(v.name)) ||
-      voices.find((v) => v.lang === "en-US" && v.localService) ||
-      voices.find((v) => v.lang === "en-US") ||
-      voices.find((v) => english(v)) ||
-      null;
+    // Highest score wins. Ties keep the browser's own order.
+    voice = voices.reduce((best, next) => (voiceScore(next) > voiceScore(best) ? next : best));
   }
 
   function bindVoices() {
@@ -190,8 +203,8 @@ export function createSpeaker(deps: SpeakerDeps = {}): Speaker {
         }
         const utterance = makeUtterance(chunks[index++]);
         utterance.lang = "en-US";
-        utterance.rate = 0.95;
-        utterance.pitch = 1.04;
+        utterance.rate = 1;
+        utterance.pitch = 1;
         utterance.volume = 1;
         if (voice) utterance.voice = voice;
         utterance.onstart = () => {

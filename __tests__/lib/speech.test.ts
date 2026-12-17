@@ -245,3 +245,13 @@ describe("describeMicError", () => {
     expect(describeMicError("aborted")).toBeNull();
   });
 });
+
+import { voiceScore } from "../../lib/speech";
+
+it("ranks natural online voices above old desktop voices", () => {
+  const natural = voiceScore({ name: "Microsoft Aria Online (Natural) - English (United States)", lang: "en-US" });
+  const google = voiceScore({ name: "Google US English", lang: "en-US" });
+  const old = voiceScore({ name: "Microsoft David Desktop - English (United States)", lang: "en-US", localService: true });
+  expect(natural).toBeGreaterThan(google);
+  expect(google).toBeGreaterThan(old);
+});

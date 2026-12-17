@@ -2,7 +2,7 @@ import { resolveChatProvider } from "../providers/config";
 
 /**
  * Studio voice: the reply text is turned into real speech by the same vendor that already
- * writes the reply, so no patient text goes to a second company. Set TTS_PROVIDER=off to disable.
+ * writes the reply, so no patient text goes to a second company. Off unless TTS_PROVIDER is set.
  */
 
 type EnvLike = Record<string, string | undefined>;
@@ -15,13 +15,13 @@ export const MAX_SPEECH_CHARS = 600;
 
 export function resolveTts(env: EnvLike = process.env): TtsConfig {
   const requested = env.TTS_PROVIDER?.trim().toLowerCase();
-  if (requested === "off") return { ok: false, reason: "Studio voice is turned off." };
+  // Opt-in: it costs money and needs a speech model, so it never turns on by itself.
+  if (requested !== "google" && requested !== "openai" && requested !== "azure") {
+    return { ok: false, reason: "Studio voice is off. Set TTS_PROVIDER to turn it on." };
+  }
   const chat = resolveChatProvider(env);
   if (!chat.ok) return { ok: false, reason: chat.message };
-  const provider = requested === "google" || requested === "openai" || requested === "azure" ? requested : chat.provider;
-  if (provider !== "google" && provider !== "openai" && provider !== "azure") {
-    return { ok: false, reason: "Studio voice needs a Google, OpenAI, or Azure OpenAI key." };
-  }
+  const provider = requested;
   if (provider === "azure" && !env.AZURE_OPENAI_TTS_DEPLOYMENT?.trim()) {
     return { ok: false, reason: "Set AZURE_OPENAI_TTS_DEPLOYMENT to a text-to-speech deployment to turn on studio voice." };
   }
