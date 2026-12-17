@@ -10,7 +10,8 @@ export const MIRA_INTRO = "I'm Mira, MediCare Clinic's AI receptionist in San Fr
 
 export const HELP_MENU = "I can answer questions about hours, insurance, and prices, or book, change, or cancel a visit.";
 
-export function greetingReply(kind: "hello" | "thanks" | "bye"): string {
+export function greetingReply(kind: "hello" | "thanks" | "bye" | "stop"): string {
+  if (kind === "stop") return "No problem, I'll stop there. Just tell me when you want to book a visit or ask something.";
   if (kind === "thanks") return "You're welcome! Anything else I can help with?";
   if (kind === "bye") return `Take care! If you need anything, the front desk is at ${CLINIC.phone}.`;
   return "Hi, this is Mira at MediCare Clinic. What can I help you with?";
@@ -30,6 +31,23 @@ export function identityReply(): string {
 
 export function asideReply(): string {
   return "Sorry, that was unclear. I can book a visit or answer a question about the clinic. What do you need?";
+}
+
+/** The next thing the desk still needs, asked the way a person would. Undefined when nothing is missing. */
+export function askNextReply(draft: {
+  date: string | null;
+  time: string | null;
+  timePreference: string | null;
+  ambiguousTime: unknown;
+  visitType: string | null;
+  patientName: string | null;
+}): string | undefined {
+  if (draft.ambiguousTime) return "Is that morning or afternoon?";
+  if (!draft.date) return "What day works for you?";
+  if (!draft.time && !draft.timePreference) return "What time works for you?";
+  if (!draft.visitType) return "What kind of visit is it: a follow-up, a sick visit, or a physical?";
+  if (!draft.patientName) return "Who should I put the visit under?";
+  return undefined;
 }
 
 export function noAnswerReply(): string {

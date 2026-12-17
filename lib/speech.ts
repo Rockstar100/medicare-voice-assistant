@@ -84,8 +84,8 @@ export function voiceScore(v: { name: string; lang: string; localService?: boole
   if (/natural|neural|online/i.test(name)) score += 100;
   if (/premium|enhanced|siri/i.test(name)) score += 80;
   if (/google (us|uk) english/i.test(name)) score += 60;
-  if (/(aria|jenny|sonia|libby|ava|emma|samantha|allison|zoe|serena|karen|moira)/i.test(name)) score += 25;
-  if (/(david|mark|zira|hazel|george|fred|albert|ralph|junior|kathy|bad news|bells|whisper|trinoids|organ|cellos|boing|bubbles|deranged|hysterical|good news|superstar|wobble|jester)|espeak|compact/i.test(name)) score -= 60;
+  if (/\b(aria|jenny|sonia|libby|ava|emma|samantha|allison|zoe|serena|karen|moira)\b/i.test(name)) score += 25;
+  if (/\b(david|mark|zira|hazel|george|fred|albert|ralph|junior|kathy|bad news|bells|whisper|trinoids|organ|cellos|boing|bubbles|deranged|hysterical|good news|superstar|wobble|jester)\b|espeak|compact/i.test(name)) score -= 60;
   if (v.lang === "en-US") score += 10;
   else if (v.lang === "en-GB" || v.lang === "en-AU" || v.lang === "en-CA") score += 5;
   if (v.localService) score += 2;

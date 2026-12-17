@@ -255,3 +255,10 @@ it("ranks natural online voices above old desktop voices", () => {
   expect(natural).toBeGreaterThan(google);
   expect(google).toBeGreaterThan(old);
 });
+
+it("prefers a friendly named voice and avoids novelty or desktop voices", () => {
+  const plain = voiceScore({ name: "English", lang: "en-US" });
+  expect(voiceScore({ name: "Samantha", lang: "en-US" })).toBeGreaterThan(plain);
+  expect(voiceScore({ name: "Microsoft Mark - English (United States)", lang: "en-US" })).toBeLessThan(plain);
+  expect(voiceScore({ name: "Bad News", lang: "en-US" })).toBeLessThan(plain);
+});

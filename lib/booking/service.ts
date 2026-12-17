@@ -5,8 +5,8 @@ import type { Db } from "../db/client";
 import { resolveFollowUp, searchKnowledge, type SupportingSource } from "../rag/grounded";
 import { speakFacts } from "../rag/llm";
 import { MIRA_FACTS } from "../prompts/receptionist";
-import { asideReply, capabilityReply, greetingReply, identityReply, isAside, isVagueHelp, noticeReply, vagueHelpReply } from "./plain-reply";
-import { givesMedicalAdvice, readsLikeScript, rejectedRewrite, stripInventedNow } from "./speech-guard";
+import { askNextReply, asideReply, capabilityReply, greetingReply, identityReply, isAside, isVagueHelp, noticeReply, vagueHelpReply } from "./plain-reply";
+import { claimsMissingName, dropsNameQuestion, givesMedicalAdvice, readsLikeScript, rejectedRewrite, stripInventedNow } from "./speech-guard";
 import { redact } from "../security/redact";
 import { formatSpokenWhen } from "../time/clinic-time";
 import { casualWhen } from "../voice/say";
@@ -288,6 +288,7 @@ const GREETING_FACTS = {
   hello: "They greeted you. You can answer a clinic question or book a visit. Do not mention the current day or clock time.",
   thanks: "They said thank you.",
   bye: `They said goodbye. Clinic phone: ${CLINIC.phone}.`,
+  stop: "They asked you to stop. Say okay, no problem, and that they can ask for anything when they are ready. Do not keep booking.",
 };
 
 const ADVICE_FACTS = [
@@ -680,7 +681,12 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
         )
       ).trim();
       const ungrounded = (result.sources?.length ?? 0) === 0 && interpreted.action.type !== "greeting";
-      const reject = readsLikeScript(spoken) || (ungrounded && plain !== undefined && rejectedRewrite(plain, spoken, message));
+      const reject =
+        readsLikeScript(spoken) ||
+        claimsMissingName(spoken, result.draft.patientName) ||
+        dropsNameQuestion(result.response, spoken) ||
+        (ungrounded && plain !== undefined && rejectedRewrite(plain, spoken, message));
+      if (reject && plain === undefined) plain = askNextReply(result.draft);
       if (spoken && !reject) {
         rewritten = true;
         result.response = spoken.slice(0, 600);

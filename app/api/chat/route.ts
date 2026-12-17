@@ -51,7 +51,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ response, sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type === "greeting") {
-      const greeting = decision.action.kind === "bye"
+      const greeting = decision.action.kind === "stop"
+        ? "They asked you to stop. Say okay, no problem, and that they can ask for anything when they are ready."
+        : decision.action.kind === "bye"
         ? `They said goodbye. Clinic phone: ${CLINIC.phone}.`
         : decision.action.kind === "thanks"
           ? "They said thank you."

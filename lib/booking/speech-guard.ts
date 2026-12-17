@@ -15,6 +15,20 @@ export function givesMedicalAdvice(text: string): boolean {
 }
 
 /** Desk instructions that must never be shown or spoken to a patient. */
+/**
+ * The writer must not say a name was saved when the desk has none.
+ * "I've put down the name as sick" while the visit has no name is a false confirmation.
+ */
+export function claimsMissingName(spoken: string, patientName: string | null | undefined): boolean {
+  if (patientName) return false;
+  return /\b(?:name as|down as|under the name|put (?:you|it|that|this) (?:down )?(?:as|under)|got you down as|booked under)\b/i.test(spoken);
+}
+
+/** When the desk is still asking for a name, the reply has to ask for it. */
+export function dropsNameQuestion(facts: string, spoken: string): boolean {
+  return /name is still needed/i.test(facts) && !/\?/.test(spoken);
+}
+
 export function readsLikeScript(text: string): boolean {
   return /\b(?:you are mira|do not guess|no visit is in progress|answer only from|clinic notes|they greeted you|they asked|they said (?:goodbye|thank you)|do not invent|do not mention the current|do not read the labels|you are not a doctor)\b/i.test(
     text

@@ -50,7 +50,7 @@ export type TurnAction =
   | { type: "reschedule" }
   | { type: "waitlist" }
   | { type: "affirm" }
-  | { type: "greeting"; kind: "hello" | "thanks" | "bye" }
+  | { type: "greeting"; kind: "hello" | "thanks" | "bye" | "stop" }
   | { type: "conversation" }
   | { type: "advice" }
   | { type: "capability" }
@@ -139,6 +139,37 @@ function extractName(text: string): string | null {
     return null;
   }
   return titleCase(match[1]);
+}
+
+const NOT_NAMES = new Set(
+  (
+    "yes no yeah yep yup nope ok okay sure stop hi hello hey thanks thank please help book visit appointment " +
+    "today tomorrow tonight morning afternoon evening noon now later " +
+    "monday tuesday wednesday thursday friday saturday sunday " +
+    "january february march april may june july august september october november december " +
+    "sick cough cold fever follow up followup physical annual new patient telemedicine telehealth virtual video " +
+    "what when why how who where which not none nothing cancel change again wait hmm um umm uh idk maybe fine good great cool " +
+    "you me my myself it this that there script scripts wtf what ai bot human time slot doctor"
+  ).split(" ")
+);
+const TITLES = new Set(["dr", "mr", "mrs", "ms", "mx", "miss"]);
+
+/** A plain reply such as "Parveen" or "sam patel", used only right after Mira asks who the visit is for. */
+function bareName(text: string): string | null {
+  const trimmed = text.trim().replace(/[.!,]+$/g, "");
+  if (!/^[a-z][a-z'’.-]*(?:\s+[a-z][a-z'’.-]*){0,3}$/i.test(trimmed)) return null;
+  const words = trimmed.split(/\s+/);
+  const core = TITLES.has(words[0].toLowerCase().replace(/\./g, "")) ? words.slice(1) : words;
+  if (core.length === 0) return null;
+  for (const word of core) {
+    const plain = word.toLowerCase().replace(/[.']/g, "");
+    if (plain.length < 2 || NOT_NAMES.has(plain)) return null;
+  }
+  return titleCase(trimmed);
+}
+
+function nameIsNext(draft: Draft): boolean {
+  return Boolean(draft.date && (draft.time || draft.timePreference) && draft.visitType && !draft.patientName && !draft.ambiguousTime);
 }
 
 function extractPhone(text: string): string | null {
@@ -261,6 +292,10 @@ function isEmergency(text: string): boolean {
   return /\b(chest pain|can'?t breathe|cannot breathe|suicid|stroke|unconscious|severe bleeding|heart attack|not breathing)\b/i.test(text);
 }
 
+function isStop(text: string): boolean {
+  return /^\s*(?:stop(?: it| that| talking)?|never ?mind|forget it|quit|enough|that'?s all)\s*[.!?]*\s*$/i.test(text);
+}
+
 function greetingKind(text: string): "hello" | "thanks" | "bye" | null {
   const trimmed = text.trim().toLowerCase().replace(/[!.,?]+$/g, "").replace(/\s+/g, " ");
   if (/^(?:thanks|thank you|thankyou|ok thanks)$/.test(trimmed)) return "thanks";
@@ -289,6 +324,9 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
 
   if (isEmergency(text)) {
     return { draft: next, action: { type: "emergency" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  if (isStop(text)) {
+    return { draft: next, action: { type: "greeting", kind: "stop" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
   const greeting = greetingKind(text);
   const bookingStarted = Boolean(
@@ -328,10 +366,15 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   }
   const date = extractDate(text, now);
   const clock = extractClock(text);
-  const name = extractName(text);
+  const spokenName = extractName(text);
   const phone = extractPhone(text);
   const doctorId = extractDoctor(text);
   const visitType = extractVisit(text);
+  const name =
+    spokenName ??
+    (nameIsNext(draft) && !date && !clock.time && !clock.preference && !clock.ambiguous && !visitType && !doctorId && !isAffirmative(text)
+      ? bareName(text)
+      : null);
   let changedDate = false;
   let changedTime = false;
 

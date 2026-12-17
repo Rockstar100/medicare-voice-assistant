@@ -202,6 +202,30 @@ describe("receptionist booking and voice", () => {
     expect(hours.response).not.toMatch(/Do not guess|Answer only|clinic notes/i);
   });
 
+  it("takes a plain name when Mira asks who the visit is for", async () => {
+    const started = await say("I need a sick visit tomorrow at 10 am");
+    expect(started.draft.patientName).toBeNull();
+    const named = await say("pARVEEN", started.sessionId);
+    expect(named.draft.patientName).toBe("Parveen");
+    expect(named.response).not.toMatch(/who should i put|who is the visit for/i);
+  });
+
+  it("does not take a visit type or a yes as the patient's name", async () => {
+    const started = await say("I need a sick visit tomorrow at 10 am");
+    const sick = await say("sick", started.sessionId);
+    expect(sick.draft.patientName).toBeNull();
+    const yes = await say("yes", started.sessionId);
+    expect(yes.draft.patientName).toBeNull();
+  });
+
+  it("stops when told to stop, without saying it has no answer", async () => {
+    for (const text of ["STOP", "never mind"]) {
+      const turn = await say(text);
+      expect(turn.response, text).toMatch(/no problem/i);
+      expect(turn.response, text).not.toMatch(/don't have that/i);
+    }
+  });
+
   it("answers a greeting without starting a booking", async () => {
     const turn = await say("hi");
     expect(turn.response).toMatch(/Mira at MediCare Clinic/);
