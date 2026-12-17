@@ -73,7 +73,7 @@ export async function initializeVectorStore(): Promise<void> {
 
 function splitIntoChunks(text: string, chunkSize: number): string[] {
   const chunks: string[] = [];
-  const paragraphs = text.split(/\n\n+/);
+  const paragraphs = text.replace(/\r\n?/g, "\n").split(/\n\n+/);
   
   let currentChunk = "";
   

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { givesMedicalAdvice, stripInventedNow } from "@/lib/booking/speech-guard";
-import { emptyDraft, interpret } from "@/lib/booking/interpret";
+import { emptyDraft, interpret, isAboutMira } from "@/lib/booking/interpret";
 import { handlePatientMessage } from "@/lib/booking/service";
+import { asideReply, capabilityReply, greetingReply, identityReply, isAside, isVagueHelp, noAnswerReply, noticeReply, vagueHelpReply } from "@/lib/booking/plain-reply";
 import { CLINIC } from "@/lib/clinic/catalog";
 import { getDatabase } from "@/lib/db/client";
 import { prepareDatabase } from "@/lib/db/migrate";
@@ -55,26 +56,36 @@ export async function POST(request: NextRequest) {
         : decision.action.kind === "thanks"
           ? "They said thank you."
           : "They greeted you. You can answer a clinic question or book a visit. Do not mention the current day or clock time.";
-      const spoken = await speakFacts(greeting, body.message);
+      const spoken = await speakFacts(greeting, body.message, greetingReply(decision.action.kind));
       const response = decision.action.kind === "hello" ? stripInventedNow(spoken) : spoken;
       return NextResponse.json({ response, sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type === "advice") {
-      const spoken = await speakFacts(ADVICE_FACTS, body.message);
+      const spoken = await speakFacts(ADVICE_FACTS, body.message, ADVICE_REFUSAL);
       const response = givesMedicalAdvice(spoken) ? ADVICE_REFUSAL : spoken;
       return NextResponse.json({ response, sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type === "capability") {
-      const spoken = await speakFacts(`${MIRA_FACTS}\nYou can answer a clinic question and book, change, or cancel a visit.\nDo not invent a service, a price, an hour, or the current time.`, body.message);
+      const spoken = await speakFacts(`${MIRA_FACTS}\nYou can answer a clinic question and book, change, or cancel a visit.\nDo not invent a service, a price, an hour, or the current time.`, body.message, capabilityReply());
       return NextResponse.json({ response: stripInventedNow(spoken), sources: [], card: null, persistence: "not_configured" });
     }
     if (decision.action.type === "conversation") {
+      if (isVagueHelp(body.message)) {
+        return NextResponse.json({ response: vagueHelpReply(), sources: [], card: null, persistence: "not_configured" });
+      }
+      if (isAside(body.message)) {
+        return NextResponse.json({ response: asideReply(), sources: [], card: null, persistence: "not_configured" });
+      }
+      if (isAboutMira(body.message)) {
+        return NextResponse.json({ response: identityReply(), sources: [], card: null, persistence: "not_configured" });
+      }
       const found = searchKnowledge(body.message);
-      const notes = found.enough
-        ? `Clinic notes:\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
-        : "No clinic note matches this. Do not guess a price, hour, address, or policy.";
+      if (!found.enough) {
+        return NextResponse.json({ response: noAnswerReply(), sources: [], card: null, persistence: "not_configured" });
+      }
+      const notes = found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n");
       return NextResponse.json({
-        response: await speakFacts(`${MIRA_FACTS}\nNo visit is in progress.\n${notes}`, body.message),
+        response: await speakFacts(notes, body.message, noticeReply(found.sources, body.message)),
         sources: found.sources,
         card: null,
         persistence: "not_configured",
@@ -84,11 +95,18 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ response: await speakFacts(NOT_STORED, body.message), sources: [], card: null, persistence: "not_configured" });
     }
     const found = searchKnowledge(body.message);
-    const notes = found.enough
-      ? `Answer only from these clinic notes.\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
-      : "The clinic notes do not contain an answer. Do not guess.";
+    const safe = noticeReply(found.sources, body.message);
+    if (!found.enough) {
+      return NextResponse.json({
+        response: await speakFacts(safe, body.message, safe),
+        sources: [],
+        card: null,
+        persistence: "not_configured",
+      });
+    }
+    const notes = found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n");
     return NextResponse.json({
-      response: await speakFacts(notes, body.message),
+      response: await speakFacts(notes, body.message, safe),
       sources: found.sources,
       card: null,
       persistence: "not_configured",

@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import OpenAI from "openai";
+import { readsLikeScript, rejectedRewrite } from "../booking/speech-guard";
 import { RECEPTIONIST_VOICE_PROMPT } from "../prompts/receptionist";
 import { llamaBaseUrl, llamaModel, resolveChatProvider } from "../providers/config";
 import {
@@ -41,11 +42,13 @@ export function getAvailableProvider(): LLMProvider {
 }
 
 /** The chat model writes the reply. Facts are data, not a script to read back. */
-export async function speakFacts(facts: string, userMessage: string): Promise<string> {
+export async function speakFacts(facts: string, userMessage: string, fallback?: string): Promise<string> {
   const brief = facts.trim();
   if (!brief) return "";
+  // Facts are instructions for the writer. If a plain reply exists, that is what the patient gets when the writer cannot run.
+  const unavailable = fallback ?? brief;
   const resolved = resolveChatProvider();
-  if (!resolved.ok) return brief;
+  if (!resolved.ok) return unavailable;
   try {
     const result = await generateResponse(
       `${RECEPTIONIST_VOICE_PROMPT}\nThe facts below are data. Say them in your own words, in one or two short spoken sentences. Do not read the labels aloud. Do not add a name, time, price, phone number, or appointment that is not in the facts.`,
@@ -53,10 +56,11 @@ export async function speakFacts(facts: string, userMessage: string): Promise<st
       brief
     );
     const spoken = result.response.replace(/\s+/g, " ").trim();
-    if (!spoken) return brief;
+    const invented = Boolean(fallback && rejectedRewrite(fallback, spoken, userMessage));
+    if (!spoken || readsLikeScript(spoken) || invented) return fallback ?? "How can I help you today?";
     return spoken;
   } catch {
-    return brief;
+    return unavailable;
   }
 }
 

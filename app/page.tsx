@@ -413,9 +413,6 @@ export default function Home() {
                 <p className={`inline-block rounded-2xl px-4 py-3 text-left whitespace-pre-wrap ${
                   line.role === "user" ? "bg-stone-800 text-white" : "bg-white text-stone-900 ring-1 ring-stone-200"
                 }`}>{line.content}</p>
-                {line.role === "assistant" && line.sources && line.sources.length > 0 && (
-                  <p className="mt-1 text-xs text-stone-500">From the clinic notes</p>
-                )}
               </article>
             ))}
             {caption && <p className="text-sm text-stone-500">Hearing: {caption}</p>}

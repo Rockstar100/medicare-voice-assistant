@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { speakClinicFact, spokenOpening } from "../../lib/voice/say";
 
 function paragraph(file: string, marker: string): string {
-  const text = fs.readFileSync(`knowledge-base/${file}`, "utf8");
+  const text = fs.readFileSync(`knowledge-base/${file}`, "utf8").replace(/\r\n?/g, "\n");
   const found = text.split(/\n\n+/).find((block) => block.includes(marker));
   if (!found) throw new Error(`missing ${marker}`);
   return found;

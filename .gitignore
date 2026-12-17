@@ -45,3 +45,5 @@ next-env.d.ts
 
 # booking data and local embedded databases
 /data/
+
+.vitest/

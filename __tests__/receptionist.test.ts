@@ -163,10 +163,49 @@ describe("receptionist booking and voice", () => {
     expect(turn.card).toBeNull();
   });
 
+  it("never shows desk instructions when the reply writer is off", async () => {
+    const leak = /You are Mira|Do not guess|clinic notes?\b|No visit is in progress|They (said|greeted|asked)/i;
+    for (const text of ["need help", "why scripts", "what are you", "wtf are you saying", "xyzzy plugh", "hello", "thanks", "bye"]) {
+      const turn = await say(text);
+      expect(turn.response, text).not.toMatch(leak);
+      expect(turn.response.length, text).toBeGreaterThan(10);
+    }
+  });
+
+  it("asks what they need instead of quoting a policy when someone says need help", async () => {
+    const turn = await say("need help");
+    expect(turn.response).toMatch(/book a visit|question/i);
+    expect(turn.response).not.toMatch(/referral/i);
+    expect(turn.sources).toEqual([]);
+    expect(searchKnowledge("need help").enough).toBe(false);
+  });
+
+  it("does not recite the prompt when someone is confused", async () => {
+    const echoed =
+      "You are Mira, MediCare Clinic's AI receptionist in San Francisco. You are not a doctor or a nurse. No visit is in progress. I don't have that in the clinic notes. Do not guess a price, hour, address, or policy.";
+    for (const text of ["why scripts", "wtf are you saying"]) {
+      const turn = await handlePatientMessage(db, {
+        message: text,
+        now: NOW,
+        complete: async () => echoed,
+      });
+      expect(turn.response, text).toMatch(/what do you need/i);
+      expect(turn.response, text).not.toMatch(/You are Mira|Do not guess|No visit is in progress|referral/i);
+    }
+
+    const hours = await handlePatientMessage(db, {
+      message: "What are your hours?",
+      now: NOW,
+      complete: async () => "Answer only from these clinic notes. Do not guess.",
+    });
+    expect(hours.response).toMatch(/Monday/);
+    expect(hours.response).not.toMatch(/Do not guess|Answer only|clinic notes/i);
+  });
+
   it("answers a greeting without starting a booking", async () => {
     const turn = await say("hi");
-    expect(turn.response).toMatch(/clinic question or book a visit/);
-    expect(turn.response).toMatch(/current day or clock time/);
+    expect(turn.response).toMatch(/Mira at MediCare Clinic/);
+    expect(turn.response).not.toMatch(/They greeted you|clock time|Do not/i);
     expect(turn.draft.date).toBeNull();
     expect(turn.card).toBeNull();
     expect(await bookedCount()).toBe(0);
@@ -185,7 +224,7 @@ describe("receptionist booking and voice", () => {
   it("refuses medical advice instead of asking for symptoms", async () => {
     const facts = await say("give advise abot my problems");
     expect(facts.response).toMatch(/medical advice/i);
-    expect(facts.response).toMatch(/do not ask them to describe how they feel/i);
+    expect(facts.response).not.toMatch(/do not ask them|You are not a doctor/i);
     expect(facts.draft.date).toBeNull();
     expect(facts.card).toBeNull();
 
@@ -474,8 +513,16 @@ describe("receptionist booking and voice", () => {
       now: NOW,
       complete,
     });
-    expect(unknown.response).toMatch(/do not guess/i);
-    expect(complete).not.toHaveBeenCalled();
+    expect(unknown.response).toMatch(/don't have that/i);
+    expect(unknown.response).not.toMatch(/brain surgery|do not guess/i);
+    expect(complete).toHaveBeenCalled();
+
+    const natural = await handlePatientMessage(db, {
+      message: "Do you perform brain surgery?",
+      now: NOW,
+      complete: async () => "I don't have that. I can book a visit if you want.",
+    });
+    expect(natural.response).toBe("I don't have that. I can book a visit if you want.");
 
     const hours = await say("What are your hours?");
     expect(hours.sources[0]?.sourceId).toBe("hours-and-appointments");
@@ -486,7 +533,7 @@ describe("receptionist booking and voice", () => {
 
     const price = await say("How much does a sick visit cost?");
     expect(price.response).toMatch(/\$120/);
-    expect(price.response).toMatch(/Sick Visit/);
+    expect(price.response).toMatch(/sick visit/i);
 
     const both = searchKnowledge("What should I bring to my first visit and which insurance do you take?");
     const sourceIds = new Set(both.sources.map((source) => source.sourceId));

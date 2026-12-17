@@ -5,7 +5,8 @@ import type { Db } from "../db/client";
 import { resolveFollowUp, searchKnowledge, type SupportingSource } from "../rag/grounded";
 import { speakFacts } from "../rag/llm";
 import { MIRA_FACTS } from "../prompts/receptionist";
-import { givesMedicalAdvice, stripInventedNow } from "./speech-guard";
+import { asideReply, capabilityReply, greetingReply, identityReply, isAside, isVagueHelp, noticeReply, vagueHelpReply } from "./plain-reply";
+import { givesMedicalAdvice, readsLikeScript, rejectedRewrite, stripInventedNow } from "./speech-guard";
 import { redact } from "../security/redact";
 import { formatSpokenWhen } from "../time/clinic-time";
 import { casualWhen } from "../voice/say";
@@ -13,6 +14,7 @@ import { findOpening, type Opening } from "./schedule";
 import {
   emptyDraft,
   interpret,
+  isAboutMira,
   nextMissingQuestion,
   type Draft,
   type ProposalSnapshot,
@@ -586,7 +588,9 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
 
   const lead = `${timeoutNote}${correctionLead(interpreted.changedDate, interpreted.changedTime, draft)}`;
   let result: TurnResult;
-  let speak = true;
+  const speak = true;
+  /** What the patient hears if the reply writer does not run. Never the desk facts. */
+  let plain: string | undefined;
 
   const heard = { userMessage: message };
   if (interpreted.action.type === "emergency") {
@@ -595,12 +599,14 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   } else if (interpreted.action.type === "knowledge") {
     const query = resolveFollowUp(message, session.last_topic);
     const found = searchKnowledge(query);
-    annotated.last_topic = query.slice(0, 160);
-    const notes = found.enough
-      ? `Answer only from these clinic notes.\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
-      : "The clinic notes do not contain an answer. Do not guess.";
-    if (!found.enough) speak = false;
-    result = await finish(db, annotated, draft, `${lead}${notes}`, now, { ...heard, sources: found.sources });
+    plain = noticeReply(found.sources, query);
+    if (!found.enough) {
+      result = await finish(db, annotated, draft, `${lead}${plain}`, now, heard);
+    } else {
+      annotated.last_topic = query.slice(0, 160);
+      const notes = found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n");
+      result = await finish(db, annotated, draft, `${lead}${notes}`, now, { ...heard, sources: found.sources });
+    }
   } else if (interpreted.action.type === "handoff") {
     result = await createHandoff(db, annotated, draft, interpreted.action.reason, now, lead, message);
   } else if (interpreted.action.type === "lookup") {
@@ -614,8 +620,10 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   } else if (interpreted.action.type === "reschedule") {
     result = await startReschedule(db, annotated, draft, message, now, lead, input.bookedBy ?? null);
   } else if (interpreted.action.type === "advice") {
+    plain = ADVICE_REFUSAL;
     result = await finish(db, annotated, draft, `${lead}${ADVICE_FACTS}`, now, heard);
   } else if (interpreted.action.type === "capability") {
+    plain = capabilityReply();
     result = await finish(db, annotated, draft, `${lead}${CAPABILITY_FACTS}`, now, heard);
   } else if (interpreted.action.type === "conversation") {
     const bookingOpen = Boolean(
@@ -624,21 +632,29 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     if (bookingOpen) {
       const missing = nextMissingQuestion(draft) ?? "The visit is not booked yet.";
       result = await finish(db, annotated, draft, `${lead}${missing}`, now, heard);
+    } else if (isVagueHelp(message)) {
+      plain = vagueHelpReply();
+      result = await finish(db, annotated, draft, `${lead}${plain}`, now, heard);
+    } else if (isAside(message)) {
+      plain = asideReply();
+      result = await finish(db, annotated, draft, `${lead}${plain}`, now, heard);
+    } else if (isAboutMira(message)) {
+      plain = identityReply();
+      result = await finish(db, annotated, draft, `${lead}${plain}`, now, heard);
     } else {
       const query = resolveFollowUp(message, session.last_topic);
       const found = searchKnowledge(query);
-      if (found.enough) annotated.last_topic = query.slice(0, 160);
-      const aboutMira = /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\b|\b(?:ai|bot|robot|human|real person|mira)\b|\byour name\b/i.test(message);
-      const notes = found.enough
-        ? `Clinic notes:\n${found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n")}`
-        : "I don't have that in the clinic notes. Do not guess a price, hour, address, or policy.";
-      if (!found.enough && !aboutMira) speak = false;
-      result = await finish(db, annotated, draft, `${lead}${MIRA_FACTS}\nNo visit is in progress.\n${notes}`, now, {
-        ...heard,
-        sources: found.enough ? found.sources : [],
-      });
+      plain = noticeReply(found.sources, query);
+      if (!found.enough) {
+        result = await finish(db, annotated, draft, `${lead}${plain}`, now, heard);
+      } else {
+        annotated.last_topic = query.slice(0, 160);
+        const notes = found.sources.map((source) => source.excerpt.replace(/\b[A-Z][A-Z /-]{3,}:\s*/g, "")).join("\n");
+        result = await finish(db, annotated, draft, `${lead}${notes}`, now, { ...heard, sources: found.sources });
+      }
     }
   } else if (interpreted.action.type === "greeting") {
+    plain = greetingReply(interpreted.action.kind);
     result = await finish(db, annotated, draft, `${lead}${GREETING_FACTS[interpreted.action.kind]}`, now, heard);
   } else {
     const proposed = await proposeFromDraft(db, session.id, draft, now, draft.pending?.appointmentId);
@@ -659,11 +675,13 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     try {
       const spoken = (
         await input.complete(
-          `${history ? `Earlier in this conversation:\n${history}\n\n` : ""}Desk decision. Say it in your own words. Do not copy the wording. Keep every name, time, price, phone number, and whether a visit is booked.\n\n${result.response}`,
+          `${history ? `Earlier in this conversation:\n${history}\n\n` : ""}Answer the patient's last message like a friendly front-desk person. When clinic notes are included, answer only from them, in your own words, and do not mention "notes". Do not copy the wording. Keep every name, time, price, phone number, and whether a visit is booked.\n\n${result.response}`,
           message
         )
       ).trim();
-      if (spoken) {
+      const ungrounded = (result.sources?.length ?? 0) === 0 && interpreted.action.type !== "greeting";
+      const reject = readsLikeScript(spoken) || (ungrounded && plain !== undefined && rejectedRewrite(plain, spoken, message));
+      if (spoken && !reject) {
         rewritten = true;
         result.response = spoken.slice(0, 600);
         await db.query(
@@ -676,6 +694,16 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     } catch {
       // The desk decision stays if the reply writer does not answer.
     }
+  }
+
+  if (!rewritten && plain !== undefined && !result.replayed) {
+    result.response = plain;
+    await db.query(
+      `UPDATE transcripts SET content = $1 WHERE id = (
+         SELECT id FROM transcripts WHERE session_id = $2 AND role = 'assistant' ORDER BY id DESC LIMIT 1
+       )`,
+      [result.response, result.sessionId]
+    );
   }
 
   if (interpreted.action.type === "greeting" || interpreted.action.type === "capability") {

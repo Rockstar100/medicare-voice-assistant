@@ -15,13 +15,13 @@ export function speakClinicFact(excerpt: string, question = ""): string {
   const hours = speakHours(text);
   if (hours) return hours;
 
-  const place = speakPlace(text);
+  const askingForNumber = /\b(phone|number|call)\b/i.test(question);
+  const place = askingForNumber ? null : speakPlace(text);
   if (place) return place;
 
   const prices = speakPrices(text, question);
   if (prices) return prices;
 
-  const askingForNumber = /\b(phone|number|call)\b/i.test(question);
   if (!askingForNumber) {
     const insurers = speakInsurers(text);
     if (insurers) return insurers;

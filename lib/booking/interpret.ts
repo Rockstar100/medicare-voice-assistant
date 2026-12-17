@@ -239,8 +239,10 @@ function isClinicQuestion(text: string): boolean {
   return clinic && !acts;
 }
 
-function isAboutMira(text: string): boolean {
-  return /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\b|\b(?:ai|bot|robot|human|real person|mira)\b|\byour name\b/i.test(text);
+export function isAboutMira(text: string): boolean {
+  return /\b(?:what|who)\s+are\s+(?:you|u)\b|\bare\s+(?:you|u)\s+(?:an?\s+)?(?:ai|bot|robot|human|real(?:\s+person)?|mira)\b|\bare\s+u\s+(?:an?\s+)?ai\b|\byour name\b|\b(?:an?\s+)?(?:ai|bot|robot)\b/i.test(
+    text
+  );
 }
 
 export function asksForMedicalAdvice(text: string): boolean {
@@ -270,11 +272,11 @@ function greetingKind(text: string): "hello" | "thanks" | "bye" | null {
 }
 
 export function nextMissingQuestion(draft: Draft): string | null {
-  if (draft.ambiguousTime) return "Morning or afternoon is still needed.";
-  if (!draft.date) return "A day is still needed.";
-  if (!draft.time && !draft.timePreference) return "A time is still needed.";
-  if (!draft.visitType) return "The visit type is still needed: follow-up, sick visit, or physical.";
-  if (!draft.patientName) return "The patient's name is still needed.";
+  if (draft.ambiguousTime) return "Morning or afternoon is still needed. Which do you want?";
+  if (!draft.date) return "A day is still needed. What day works?";
+  if (!draft.time && !draft.timePreference) return "A time is still needed. What time works?";
+  if (!draft.visitType) return "The visit type is still needed: follow-up, sick visit, or physical. Which is it?";
+  if (!draft.patientName) return "The patient's name is still needed. Who is the visit for?";
   return null;
 }
 

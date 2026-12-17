@@ -22,7 +22,7 @@ const STOP = new Set([
   "the", "and", "for", "you", "your", "are", "our", "can", "how", "what", "when", "where",
   "who", "does", "do", "is", "was", "a", "an", "to", "of", "in", "on", "with", "about",
   "that", "this", "please", "me", "my", "i", "we", "it", "or", "if", "at", "be",
-  "clinic", "which", "should", "from", "have", "does",
+  "clinic", "which", "should", "from", "have", "does", "help", "why", "just",
 ]);
 
 let cache: KnowledgeChunk[] | null = null;
@@ -31,7 +31,9 @@ export function loadKnowledgeChunks(directory = path.join(process.cwd(), "knowle
   if (cache && directory === path.join(process.cwd(), "knowledge-base")) return cache;
   const chunks: KnowledgeChunk[] = [];
   for (const file of fs.readdirSync(/*turbopackIgnore: true*/ directory).filter((name) => name.endsWith(".txt")).sort()) {
-    const content = fs.readFileSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ directory, file), "utf8");
+    const content = fs
+      .readFileSync(/*turbopackIgnore: true*/ path.join(/*turbopackIgnore: true*/ directory, file), "utf8")
+      .replace(/\r\n?/g, "\n");
     const sourceId = file.replace(/\.txt$/, "");
     const version = crypto.createHash("sha256").update(content).digest("hex").slice(0, 12);
     const paragraphs = content.split(/\n\n+/);
@@ -225,7 +227,8 @@ function selectSources(
   const focused = ranked.filter(
     (item) => item.score >= threshold && tokens(query).some((token) => !BROAD.has(token) && topicOf(item.chunk.content, token))
   );
-  add(focused[0] ?? ranked.find((item) => item.score >= threshold));
+  // A broad overlap such as "need" is not a reason to quote a policy.
+  if (focused[0]) add(focused[0]);
 
   for (const token of tokens(query)) {
     if (BROAD.has(token)) continue;
