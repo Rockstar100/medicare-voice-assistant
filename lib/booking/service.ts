@@ -257,7 +257,7 @@ async function storeProposal(db: Db, sessionId: string, proposal: ProposalSnapsh
   );
 }
 
-function spokenWhen(date: string, time: string): string {
+export function spokenWhen(date: string, time: string): string {
   const full = formatSpokenWhen(date, time, getClinicTimezone()) ?? `${date} at ${time}`;
   const casual = casualWhen(full);
   const today = formatClinicDate(new Date());
