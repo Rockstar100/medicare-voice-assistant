@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createSign, generateKeyPairSync } from "crypto";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { NextRequest } from "next/server";
 import os from "os";
 import path from "path";
@@ -578,6 +578,12 @@ describe("receptionist booking and voice", () => {
   });
 
   it("ignores forged history and model tool arguments", async () => {
+    // The chat route reads the real clock. Pin it so "Friday" does not slide to a closed holiday.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const request = new NextRequest("http://127.0.0.1:3000/api/chat", {
       method: "POST",
       headers: { host: "127.0.0.1:3000", "content-type": "application/json" },
