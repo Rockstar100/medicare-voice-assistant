@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
-import { authenticate } from "@/lib/auth/users";
-import { AUTH_COOKIE, authCookieOptions, createSessionToken } from "@/lib/auth/session";
+import { signIn } from "@/lib/auth/accounts";
+import { startSession } from "@/lib/auth/start-session";
+import { getDatabase } from "@/lib/db/client";
+import { prepareDatabase } from "@/lib/db/migrate";
 
 export async function POST(request: NextRequest) {
   const limit = checkRateLimit(request, { name: "login", limit: 10, windowMs: 60_000 });
@@ -13,28 +15,22 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Email and password are required" }, { status: 400 });
   }
-
   const email = typeof body.email === "string" ? body.email : "";
   const password = typeof body.password === "string" ? body.password : "";
   if (!email || !password) {
     return NextResponse.json({ error: "Email and password are required" }, { status: 400 });
   }
 
-  const user = authenticate(email, password);
-  if (!user) {
-    return NextResponse.json({ error: "Email or password is incorrect" }, { status: 401 });
-  }
+  const db = await getDatabase();
+  if (!db) return NextResponse.json({ error: "Sign-in needs the clinic database, which is not set up" }, { status: 503 });
+  await prepareDatabase(db);
 
-  const response = NextResponse.json({ user });
-  response.cookies.set(
-    AUTH_COOKIE,
-    createSessionToken({
-      userId: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-    }),
-    authCookieOptions()
-  );
-  return response;
+  const result = await signIn(db, email, password);
+  if (!result.ok) {
+    return NextResponse.json(
+      { error: result.error, needsCode: result.needsCode ?? false },
+      { status: result.needsCode ? 403 : 401 }
+    );
+  }
+  return startSession(result.user);
 }

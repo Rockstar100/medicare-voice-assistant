@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isSession, requirePermission } from "@/lib/auth/guard";
 import { AUTH_COOKIE, authCookieOptions, createSessionToken } from "@/lib/auth/session";
-import { listUsers, updateUserRole } from "@/lib/auth/users";
+import { listAccounts, updateAccountRole } from "@/lib/auth/accounts";
+import { getDatabase } from "@/lib/db/client";
+import { prepareDatabase } from "@/lib/db/migrate";
 import { checkRateLimit, tooManyRequests } from "@/lib/rate-limit";
 
 export async function GET(request: NextRequest) {
@@ -10,7 +12,10 @@ export async function GET(request: NextRequest) {
 
   const auth = requirePermission(request, "manageUsers");
   if (!isSession(auth)) return auth;
-  return NextResponse.json({ users: listUsers() });
+  const db = await getDatabase();
+  if (!db) return NextResponse.json({ users: [] });
+  await prepareDatabase(db);
+  return NextResponse.json({ users: await listAccounts(db) });
 }
 
 export async function PATCH(request: NextRequest) {
@@ -31,7 +36,10 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: "User and role are required" }, { status: 400 });
   }
 
-  const updated = updateUserRole(body.userId, body.role);
+  const db = await getDatabase();
+  if (!db) return NextResponse.json({ error: "The clinic database is not set up" }, { status: 503 });
+  await prepareDatabase(db);
+  const updated = await updateAccountRole(db, body.userId, body.role);
   if ("error" in updated) {
     return NextResponse.json({ error: updated.error }, { status: 400 });
   }

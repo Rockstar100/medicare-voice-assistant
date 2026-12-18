@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { hasPermission } from "../../lib/auth/roles";
 import { createSessionToken, readSessionToken } from "../../lib/auth/session";
-import { authenticate } from "../../lib/auth/users";
 
 describe("roles and sessions", () => {
   it("gives receptionists the schedule and only admins the people list", () => {
@@ -22,8 +21,6 @@ describe("roles and sessions", () => {
     expect(readSessionToken(token)?.userId).toBe("usr_patient");
     const [payload, signature] = token.split(".");
     expect(readSessionToken(`${payload}.${signature.slice(0, -1)}x`)).toBeNull();
-    expect(authenticate("desk@medicare.clinic", "desk123")?.role).toBe("receptionist");
-    expect(authenticate("desk@medicare.clinic", "wrong")).toBeNull();
   });
 
   it("requires SESSION_SECRET when the app is in production", () => {

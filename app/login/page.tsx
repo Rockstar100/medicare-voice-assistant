@@ -2,31 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import type { Role } from "@/lib/auth/roles";
-
-const DEMOS: { role: Role; label: string; email: string; password: string; detail: string }[] = [
-  {
-    role: "patient",
-    label: "Patient",
-    email: "patient@medicare.clinic",
-    password: "patient123",
-    detail: "Talk to Mira and book a visit",
-  },
-  {
-    role: "receptionist",
-    label: "Receptionist",
-    email: "desk@medicare.clinic",
-    password: "desk123",
-    detail: "See every booking at the front desk",
-  },
-  {
-    role: "admin",
-    label: "Admin",
-    email: "admin@medicare.clinic",
-    password: "admin123",
-    detail: "Change who has which role",
-  },
-];
 
 function nextPath(): string {
   const next = new URLSearchParams(window.location.search).get("next") || "/";
@@ -36,8 +11,12 @@ function nextPath(): string {
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState(DEMOS[0].email);
-  const [password, setPassword] = useState(DEMOS[0].password);
+  const [mode, setMode] = useState<"signin" | "create" | "code">("signin");
+  const [email, setEmail] = useState("");
+  const [name, setName] = useState("");
+  const [password, setPassword] = useState("");
+  const [code, setCode] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(() => {
     if (typeof window === "undefined") return null;
     const reason = new URLSearchParams(window.location.search).get("siwc");
@@ -74,25 +53,44 @@ export default function LoginPage() {
     }
   }
 
-  async function submit(nextEmail = email, nextPassword = password) {
+  async function post(path: string, body: Record<string, string>) {
     setPending(true);
     setError(null);
+    setNotice(null);
     try {
-      const response = await fetch("/api/auth/login", {
+      const response = await fetch(path, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: nextEmail, password: nextPassword }),
+        body: JSON.stringify(body),
       });
-      const data = await response.json();
-      if (!response.ok) {
-        setError(data.error || "Sign in failed");
-        setPending(false);
+      const data = await response.json().catch(() => ({}));
+      setPending(false);
+      return { ok: response.ok, data: data as { error?: string; needsCode?: boolean; sent?: boolean } };
+    } catch {
+      setPending(false);
+      return { ok: false, data: { error: "That did not work. Please try again." } as { error?: string; needsCode?: boolean } };
+    }
+  }
+
+  async function submit() {
+    if (mode === "signin") {
+      const { ok, data } = await post("/api/auth/login", { email, password });
+      if (ok) return router.push(nextPath());
+      if (data.needsCode) {
+        setMode("code");
+        setNotice("We sent a 6-digit code to your email. Enter it to finish.");
         return;
       }
-      router.push(nextPath());
-    } catch {
-      setError("Sign in failed. Please try again.");
-      setPending(false);
+      setError(data.error || "Sign in failed");
+    } else if (mode === "create") {
+      const { ok, data } = await post("/api/auth/register", { email, name, password });
+      if (!ok) return setError(data.error || "Could not create the account");
+      setMode("code");
+      setNotice("We sent a 6-digit code to your email. Enter it to finish.");
+    } else {
+      const { ok, data } = await post("/api/auth/verify", { email, code });
+      if (ok) return router.push(nextPath());
+      setError(data.error || "That code did not work");
     }
   }
 
@@ -102,7 +100,7 @@ export default function LoginPage() {
         <p className="text-sm font-medium text-stone-500">MediCare Clinic</p>
         <h1 className="mt-1 text-3xl font-semibold tracking-tight">Sign in</h1>
         <p className="mt-2 text-sm text-stone-600">
-          Patients book visits. Receptionists see the schedule. Admins assign roles.
+          One sign-in for everyone. Your clinic role comes from your email address.
         </p>
 
         <form
@@ -112,6 +110,21 @@ export default function LoginPage() {
             void submit();
           }}
         >
+          <h2 className="font-medium">
+            {mode === "signin" ? "Sign in" : mode === "create" ? "Create your account" : "Confirm your email"}
+          </h2>
+          {mode === "create" && (
+            <label className="block text-sm font-medium">
+              Name
+              <input
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                autoComplete="name"
+                required
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+              />
+            </label>
+          )}
           <label className="block text-sm font-medium">
             Email
             <input
@@ -120,20 +133,38 @@ export default function LoginPage() {
               onChange={(event) => setEmail(event.target.value)}
               autoComplete="username"
               required
+              readOnly={mode === "code"}
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
             />
           </label>
-          <label className="block text-sm font-medium">
-            Password
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              autoComplete="current-password"
-              required
-              className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
-            />
-          </label>
+          {mode !== "code" && (
+            <label className="block text-sm font-medium">
+              Password
+              <input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete={mode === "create" ? "new-password" : "current-password"}
+                minLength={mode === "create" ? 8 : undefined}
+                required
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2"
+              />
+            </label>
+          )}
+          {mode === "code" && (
+            <label className="block text-sm font-medium">
+              6-digit code
+              <input
+                value={code}
+                onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                required
+                className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 font-mono tracking-widest"
+              />
+            </label>
+          )}
+          {notice && <p className="text-sm text-stone-600">{notice}</p>}
           {error && (
             <p className="text-sm text-red-700" role="alert">
               {error}
@@ -144,8 +175,32 @@ export default function LoginPage() {
             disabled={pending}
             className="w-full rounded-lg bg-stone-900 px-4 py-2 font-medium text-white disabled:opacity-50"
           >
-            {pending ? "Signing in" : "Sign in"}
+            {pending ? "One moment" : mode === "signin" ? "Sign in" : mode === "create" ? "Create account" : "Confirm email"}
           </button>
+          {mode === "signin" ? (
+            <button
+              type="button"
+              className="w-full text-sm text-stone-600 underline"
+              onClick={() => {
+                setMode("create");
+                setError(null);
+              }}
+            >
+              New here? Create an account
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="w-full text-sm text-stone-600 underline"
+              onClick={() => {
+                setMode("signin");
+                setError(null);
+                setNotice(null);
+              }}
+            >
+              Back to sign in
+            </button>
+          )}
         </form>
 
         {chatgpt && (
@@ -162,28 +217,6 @@ export default function LoginPage() {
           </section>
         )}
 
-        <div className="mt-6 space-y-2">
-          <p className="text-sm font-medium text-stone-700">Demo accounts</p>
-          {DEMOS.map((demo) => (
-            <button
-              key={demo.role}
-              type="button"
-              disabled={pending}
-              onClick={() => {
-                setEmail(demo.email);
-                setPassword(demo.password);
-                void submit(demo.email, demo.password);
-              }}
-              className="block w-full rounded-lg border border-stone-300 bg-white px-4 py-3 text-left hover:bg-stone-50 disabled:opacity-50"
-            >
-              <span className="font-medium">{demo.label}</span>
-              <span className="mt-0.5 block text-sm text-stone-600">{demo.detail}</span>
-              <span className="mt-1 block font-mono text-xs text-stone-500">
-                {demo.email} / {demo.password}
-              </span>
-            </button>
-          ))}
-        </div>
       </div>
     </main>
   );

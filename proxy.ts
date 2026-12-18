@@ -7,6 +7,8 @@ function isPublic(pathname: string): boolean {
   return (
     pathname === "/login" ||
     pathname === "/api/auth/login" ||
+    pathname === "/api/auth/register" ||
+    pathname === "/api/auth/verify" ||
     pathname === "/api/health" ||
     pathname === "/api/warmup" ||
     pathname === "/api/jobs/notifications" ||

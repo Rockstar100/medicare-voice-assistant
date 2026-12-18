@@ -38,6 +38,8 @@ export default defineConfig({
     timeout: 120 * 1000,
     env: {
       ...process.env,
+      AUTH_DEV_CODE: "123456",
+      STAFF_EMAILS: "desk@e2e.test",
       DATABASE_URL: process.env.DATABASE_URL || `pglite:./data/e2e-${process.env.E2E_RUN}`,
     },
   },

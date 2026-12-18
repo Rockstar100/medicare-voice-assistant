@@ -2,11 +2,12 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { NextRequest } from "next/server";
 import { POST as login } from "../../app/api/auth/login/route";
 import { GET as me } from "../../app/api/auth/me/route";
+import { POST as register } from "../../app/api/auth/register/route";
+import { POST as verify } from "../../app/api/auth/verify/route";
 import { GET as listBookings } from "../../app/api/bookings/route";
 import { GET as listUsers, PATCH as updateUser } from "../../app/api/users/route";
 import { POST as chat } from "../../app/api/chat/route";
 import { AUTH_COOKIE, createSessionToken } from "../../lib/auth/session";
-import { resetUsers } from "../../lib/auth/users";
 import { DOCTORS } from "../../lib/clinic/catalog";
 import { clearDatabaseForTests, createMemoryDatabase, setDatabaseForTests, type Db } from "../../lib/db/client";
 import { prepareDatabase } from "../../lib/db/migrate";
@@ -46,36 +47,51 @@ describe("auth and roles", () => {
 
   beforeEach(async () => {
     resetRateLimits();
-    resetUsers();
     database = await createMemoryDatabase();
     setDatabaseForTests(database);
     await prepareDatabase(database);
+    for (const [id, name, email, role] of [
+      ["usr_patient", "Ava Patel", "patient@medicare.clinic", "patient"],
+      ["usr_desk", "Sam Ortiz", "desk@medicare.clinic", "receptionist"],
+      ["usr_admin", "Riley Chen", "admin@medicare.clinic", "admin"],
+    ]) {
+      await database.query(
+        `INSERT INTO app_users (id, email, name, role, salt, password_hash, email_verified_at)
+         VALUES ($1, $2, $3, $4, 'salt', 'hash', now())`,
+        [id, email, name, role]
+      );
+    }
   });
 
   afterEach(async () => {
     clearDatabaseForTests();
     await database.close();
-    resetUsers();
+    delete process.env.AUTH_DEV_CODE;
   });
 
-  it("signs in a demo patient and rejects a bad password", async () => {
-    const ok = await login(
-      request("http://localhost:3000/api/auth/login", undefined, {
-        method: "POST",
-        body: JSON.stringify({ email: "patient@medicare.clinic", password: "patient123" }),
-      })
-    );
-    expect(ok.status).toBe(200);
-    expect(ok.headers.get("set-cookie")).toContain("medicare_auth=");
-    const body = await ok.json();
-    expect(body.user.role).toBe("patient");
+  it("creates an account, confirms the email, then signs in with the password", async () => {
+    process.env.AUTH_DEV_CODE = "123456";
+    const post = (url: string, body: object) =>
+      request(`http://localhost:3000${url}`, undefined, { method: "POST", body: JSON.stringify(body) });
 
-    const bad = await login(
-      request("http://localhost:3000/api/auth/login", undefined, {
-        method: "POST",
-        body: JSON.stringify({ email: "patient@medicare.clinic", password: "nope" }),
-      })
-    );
+    const created = await register(post("/api/auth/register", { email: "New.Person@Example.com", name: "New Person", password: "longenough1" }));
+    expect(created.status).toBe(200);
+
+    const early = await login(post("/api/auth/login", { email: "new.person@example.com", password: "longenough1" }));
+    expect(early.status).toBe(403);
+    expect((await early.json()).needsCode).toBe(true);
+
+    const wrong = await verify(post("/api/auth/verify", { email: "new.person@example.com", code: "000000" }));
+    expect(wrong.status).toBe(400);
+
+    const confirmed = await verify(post("/api/auth/verify", { email: "new.person@example.com", code: "123456" }));
+    expect(confirmed.status).toBe(200);
+    expect(confirmed.headers.get("set-cookie")).toContain("medicare_auth=");
+    expect((await confirmed.json()).user.role).toBe("patient");
+
+    const ok = await login(post("/api/auth/login", { email: "new.person@example.com", password: "longenough1" }));
+    expect(ok.status).toBe(200);
+    const bad = await login(post("/api/auth/login", { email: "new.person@example.com", password: "nope" }));
     expect(bad.status).toBe(401);
   });
 
@@ -160,8 +176,15 @@ describe("auth and roles", () => {
     expect(currentBody.user.role).toBe("admin");
     expect(currentBody.permissions.manageUsers).toBe(true);
 
+    // The cookie carries the role, so the promoted person picks up the new role from the refreshed cookie.
+    const refreshed = /medicare_auth=([^;]+)/.exec(current.headers.get("set-cookie") ?? "")?.[1] ?? "";
+    const asAdmin = (url: string, init: { method?: string; body?: string }) => {
+      const req = request(url, undefined, init);
+      req.cookies.set(AUTH_COOKIE, decodeURIComponent(refreshed));
+      return req;
+    };
     const demoted = await updateUser(
-      request("http://localhost:3000/api/users", "receptionist", {
+      asAdmin("http://localhost:3000/api/users", {
         method: "PATCH",
         body: JSON.stringify({ userId: "usr_admin", role: "patient" }),
       })
@@ -169,7 +192,7 @@ describe("auth and roles", () => {
     expect(demoted.status).toBe(200);
 
     const stuck = await updateUser(
-      request("http://localhost:3000/api/users", "receptionist", {
+      asAdmin("http://localhost:3000/api/users", {
         method: "PATCH",
         body: JSON.stringify({ userId: "usr_desk", role: "patient" }),
       })

@@ -39,13 +39,17 @@ See `docs/AUDIT.md`, `docs/PROVIDERS.md`, and `docs/DEPLOYMENT.md`. Live GPT-Liv
 
 ## Sign in
 
-The clinic screens require a signed-in account. Demo passwords are on the sign-in page:
+There is one sign-in for everyone. A person creates an account with their name, email and a password, then confirms the email with a 6-digit code before they can sign in.
 
-- `patient@medicare.clinic` / `patient123` — assistant and that patient's own bookings
-- `desk@medicare.clinic` / `desk123` — front desk schedule
-- `admin@medicare.clinic` / `admin123` — role assignments
+Roles come from the email address:
 
-Set `SESSION_SECRET` in production so the sign-in cookie cannot be forged.
+- Anyone not on a list is a **patient**: the assistant and their own bookings.
+- Addresses in `STAFF_EMAILS` are **receptionists**: the front desk schedule.
+- Addresses in `ADMIN_EMAILS` are **admins**: role assignments. Set at least one, or nobody can manage roles.
+
+Both lists are comma separated. Set `SESSION_SECRET` in production so the sign-in cookie cannot be forged.
+
+The code is sent with Resend when `RESEND_API_KEY` and `MAIL_FROM` are set. Without them, local development prints the code in the server log, and production refuses to create accounts instead of pretending to send. `AUTH_DEV_CODE` (six digits) fixes the code for tests and is ignored in production.
 
 ## Author
 
