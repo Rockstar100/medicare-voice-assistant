@@ -8,7 +8,7 @@ import { MIRA_FACTS } from "../prompts/receptionist";
 import { askNextReply, asideReply, capabilityReply, greetingReply, identityReply, isAside, isVagueHelp, noticeReply, vagueHelpReply } from "./plain-reply";
 import { claimsMissingName, dropsNameQuestion, givesMedicalAdvice, readsLikeScript, rejectedRewrite, stripInventedNow } from "./speech-guard";
 import { redact } from "../security/redact";
-import { formatSpokenWhen } from "../time/clinic-time";
+import { formatClinicDate, formatSpokenWhen } from "../time/clinic-time";
 import { casualWhen } from "../voice/say";
 import { findOpening, type Opening } from "./schedule";
 import {
@@ -259,7 +259,13 @@ async function storeProposal(db: Db, sessionId: string, proposal: ProposalSnapsh
 
 function spokenWhen(date: string, time: string): string {
   const full = formatSpokenWhen(date, time, getClinicTimezone()) ?? `${date} at ${time}`;
-  return casualWhen(full);
+  const casual = casualWhen(full);
+  const today = formatClinicDate(new Date());
+  const tomorrow = formatClinicDate(new Date(Date.now() + 24 * 3600 * 1000));
+  const clock = casual.split(" at ")[1];
+  if (clock && date === today) return `today at ${clock}`;
+  if (clock && date === tomorrow) return `tomorrow at ${clock}`;
+  return casual;
 }
 
 function readyFacts(proposal: ProposalSnapshot): string {
