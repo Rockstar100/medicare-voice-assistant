@@ -51,3 +51,16 @@ describe("how an offer is worded", () => {
     expect(spokenWhen("2026-12-17", "10:30")).toBe("Thursday at 10:30 AM");
   });
 });
+
+describe("questions about price are answered, not turned into a booking", () => {
+  it.each(["how much is a sick visit", "how much does a physical cost", "what do you charge for a follow up", "do you take copay"])(
+    "treats %s as a clinic question",
+    (text) => {
+      expect(interpret(emptyDraft(), text, now).action).toEqual({ type: "knowledge" });
+    }
+  );
+
+  it("still books when the patient asks to book", () => {
+    expect(interpret(emptyDraft(), "I want to book a sick visit", now).action).toEqual({ type: "scheduling" });
+  });
+});

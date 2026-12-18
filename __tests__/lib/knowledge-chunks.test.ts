@@ -17,3 +17,13 @@ describe("knowledge chunks", () => {
     expect(bySource.get("insurance-and-pricing")).toBeGreaterThan(3);
   });
 });
+
+import { searchKnowledge } from "../../lib/rag/grounded";
+
+describe("price wording", () => {
+  it.each(["what do you charge", "how much is a sick visit"])("finds the price list for %s", (question) => {
+    const found = searchKnowledge(question);
+    expect(found.enough).toBe(true);
+    expect(found.sources[0].excerpt).toMatch(/\$\d+/);
+  });
+});

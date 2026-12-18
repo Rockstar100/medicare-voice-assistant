@@ -68,6 +68,9 @@ const SYNONYMS: Record<string, string[]> = {
   cost: ["price", "pricing", "fee", "charge"],
   price: ["cost", "pricing", "fee", "charge"],
   much: ["price", "pricing", "fee", "charge"],
+  charge: ["price", "pricing", "cost", "fee"],
+  charges: ["price", "pricing", "cost", "fee"],
+  copay: ["price", "pricing", "cost", "fee"],
   hours: ["monday", "saturday", "sunday"],
   accept: ["accepted", "insurance"],
   take: ["accepted", "insurance"],
@@ -91,7 +94,7 @@ export function scoreChunk(query: string, content: string, sourceId = ""): numbe
   if (queryTokens.includes("hours") && /\b(monday|saturday|sunday)\b/i.test(content) && /\d:\d{2}/.test(content)) {
     bonus += 0.3;
   }
-  if (queryTokens.some((token) => token === "cost" || token === "price") && /\$\d/.test(content)) {
+  if (queryTokens.some((token) => token === "cost" || token === "price" || token === "charge" || token === "charges") && /\$\d/.test(content)) {
     bonus += 0.45;
   }
   const occurrences = queryTokens.reduce(

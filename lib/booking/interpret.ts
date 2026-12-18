@@ -265,7 +265,7 @@ export function extractDate(text: string, now: Date): string | null {
 
 function isClinicQuestion(text: string): boolean {
   const lower = text.toLowerCase();
-  const clinic = /\b(price|cost|insurance|hours|open|closed|policy|located|address|accept|phone|parking|doctor|physician|fee)\b/.test(lower);
+  const clinic = /\b(price|prices|pricing|cost|costs|how much|charge|charges|copay|co-pay|self-pay|insurance|hours|open|closed|policy|located|address|accept|phone|parking|doctor|physician|fee)\b/.test(lower);
   const acts = /\b(book|schedule me|appointment for|reschedule|cancel my|i want to come|i need to come)\b/.test(lower);
   return clinic && !acts;
 }
