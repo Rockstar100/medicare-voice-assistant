@@ -5,7 +5,7 @@ import type { Db } from "../db/client";
 import { resolveFollowUp, searchKnowledge, type SupportingSource } from "../rag/grounded";
 import { speakFacts } from "../rag/llm";
 import { MIRA_FACTS } from "../prompts/receptionist";
-import { askNextReply, asideReply, capabilityReply, greetingReply, identityReply, isAside, isVagueHelp, noticeReply, vagueHelpReply } from "./plain-reply";
+import { askNextReply, asideReply, capabilityReply, greetingReply, identityReply, isAside, isPresenceCheck, isVagueHelp, noticeReply, presenceReply, stillCancellingReply, vagueHelpReply } from "./plain-reply";
 import { claimsMissingName, dropsNameQuestion, givesMedicalAdvice, readsLikeScript, rejectedRewrite, stripInventedNow } from "./speech-guard";
 import { redact } from "../security/redact";
 import { formatClinicDate, formatSpokenWhen } from "../time/clinic-time";
@@ -598,6 +598,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   const speak = true;
   /** What the patient hears if the reply writer does not run. Never the desk facts. */
   let plain: string | undefined;
+  let skipRewrite = false;
 
   const heard = { userMessage: message };
   if (interpreted.action.type === "emergency") {
@@ -636,7 +637,16 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
     const bookingOpen = Boolean(
       draft.date || draft.time || draft.timePreference || draft.ambiguousTime || draft.proposal || draft.patientName || draft.visitType
     );
-    if (bookingOpen) {
+    if (isPresenceCheck(message)) {
+      plain = presenceReply();
+      skipRewrite = true;
+      result = await finish(db, annotated, draft, `${lead}${plain}`, now, heard);
+    } else if (draft.pending?.type === "cancel") {
+      // A cancel is waiting for a yes. Say so plainly and do not let the writer add offers of its own.
+      plain = stillCancellingReply();
+      skipRewrite = true;
+      result = await finish(db, annotated, draft, `${lead}${plain}`, now, heard);
+    } else if (bookingOpen) {
       const missing = nextMissingQuestion(draft) ?? "The visit is not booked yet.";
       result = await finish(db, annotated, draft, `${lead}${missing}`, now, heard);
     } else if (isVagueHelp(message)) {
@@ -669,7 +679,7 @@ export async function handlePatientMessage(db: Db, input: TurnInput): Promise<Tu
   }
 
   let rewritten = false;
-  if (input.complete && !result.replayed && speak) {
+  if (input.complete && !result.replayed && speak && !skipRewrite) {
     const earlier = await db.query<{ role: string; content: string }>(
       `SELECT role, content FROM transcripts WHERE session_id = $1 ORDER BY id DESC LIMIT 8`,
       [result.sessionId]

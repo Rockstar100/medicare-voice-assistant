@@ -64,3 +64,26 @@ describe("questions about price are answered, not turned into a booking", () => 
     expect(interpret(emptyDraft(), "I want to book a sick visit", now).action).toEqual({ type: "scheduling" });
   });
 });
+
+describe("confirming a waiting cancel", () => {
+  const waiting = { ...emptyDraft(), pending: { type: "cancel" as const, appointmentId: "APT-192E3BE7" } };
+
+  it.each(["yes", "Cancel cancel it", "Go ahead cancel it now", "go ahead", "yes please cancel it", "cancel"])(
+    "treats %s as the yes",
+    (text) => {
+      expect(interpret(waiting, text, now).action).toEqual({ type: "affirm" });
+    }
+  );
+
+  it("does not treat a booking word as a yes to a cancel", () => {
+    expect(interpret(waiting, "book it", now).action).not.toEqual({ type: "affirm" });
+  });
+
+  it("drops the waiting cancel when the patient backs out", () => {
+    expect(interpret(waiting, "never mind", now).draft.pending).toBeNull();
+  });
+
+  it("keeps a waiting cancel through an unclear message", () => {
+    expect(interpret(waiting, "Insulate", now).draft.pending).not.toBeNull();
+  });
+});

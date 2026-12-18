@@ -65,6 +65,19 @@ export function isVagueHelp(message: string): boolean {
   );
 }
 
+export function presenceReply(): string {
+  return "Yes, I'm here and listening. What can I help you with?";
+}
+
+export function stillCancellingReply(): string {
+  return "Just to be sure, do you want me to cancel that visit? Say yes to cancel it, or no to keep it.";
+}
+
+/** "are you listening", "hello?", "are you there". */
+export function isPresenceCheck(message: string): boolean {
+  return /\b(?:are you (?:still )?(?:listening|there|here|with me)|can you hear me|anyone there|you there)\b/i.test(message);
+}
+
 /** Confusion about Mira, not a clinic question. "why scripts", "wtf are you saying". */
 export function isAside(message: string): boolean {
   return /\b(?:wtf|wth|huh|script(?:s|ed)?|confus\w*|what are you saying|are you saying|does(?:n'?t| not) make sense|don'?t understand|do not understand)\b/i.test(

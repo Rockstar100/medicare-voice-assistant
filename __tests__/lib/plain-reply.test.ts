@@ -60,3 +60,19 @@ describe("plain replies", () => {
     expect(isAside("what are your hours")).toBe(false);
   });
 });
+
+import { isPresenceCheck, presenceReply, stillCancellingReply } from "../../lib/booking/plain-reply";
+
+describe("presence and waiting cancel", () => {
+  it("answers 'are you listening' instead of saying it has no answer", () => {
+    expect(isPresenceCheck("Hey are you listening")).toBe(true);
+    expect(isPresenceCheck("are you there?")).toBe(true);
+    expect(isPresenceCheck("what are your hours")).toBe(false);
+    expect(presenceReply()).toMatch(/here and listening/);
+  });
+
+  it("says plainly that a cancel is waiting for a yes", () => {
+    expect(stillCancellingReply()).toMatch(/yes to cancel/);
+    expect(stillCancellingReply()).not.toMatch(/front desk|notice|phone|email/i);
+  });
+});

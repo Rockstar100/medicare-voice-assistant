@@ -292,6 +292,18 @@ function isEmergency(text: string): boolean {
   return /\b(chest pain|can'?t breathe|cannot breathe|suicid|stroke|unconscious|severe bleeding|heart attack|not breathing)\b/i.test(text);
 }
 
+const CONFIRM_LEAD = "(?:(?:yes|yeah|yep|yup|ok|okay|sure|please|just|and)[\\s,]+)*";
+const CONFIRM_TAIL = "(?:\\s+(?:and|it|that|this|now|please|do|the (?:visit|appointment)))*";
+const CONFIRM_CANCEL = new RegExp(`^\\s*${CONFIRM_LEAD}(?:go ahead|do it|confirm|cancel)${CONFIRM_TAIL}(?:\\s+(?:go ahead|do it|cancel))*${CONFIRM_TAIL}[\\s.!]*$`, "i");
+const CONFIRM_BOOK = new RegExp(`^\\s*${CONFIRM_LEAD}(?:go ahead|do it|confirm|book)${CONFIRM_TAIL}(?:\\s+(?:go ahead|do it|book))*${CONFIRM_TAIL}[\\s.!]*$`, "i");
+
+/** "go ahead cancel it now" while a cancel (or an offer) is waiting for a yes. */
+function confirmsWaitingAction(draft: Draft, text: string): boolean {
+  if (draft.pending?.type === "cancel") return CONFIRM_CANCEL.test(text);
+  if (draft.proposal && !draft.pending) return CONFIRM_BOOK.test(text);
+  return false;
+}
+
 function isStop(text: string): boolean {
   return /^\s*(?:stop(?: it| that| talking)?|never ?mind|forget it|quit|enough|that'?s all)\s*[.!?]*\s*$/i.test(text);
 }
@@ -326,7 +338,12 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
     return { draft: next, action: { type: "emergency" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
   if (isStop(text)) {
+    // Backing out also drops a cancel that was waiting for a yes, so a later "yes" cannot cancel it.
+    if (next.pending?.type === "cancel") next.pending = null;
     return { draft: next, action: { type: "greeting", kind: "stop" }, invalidateProposal: false, changedDate: false, changedTime: false };
+  }
+  if (confirmsWaitingAction(draft, text)) {
+    return { draft: next, action: { type: "affirm" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
   const greeting = greetingKind(text);
   const bookingStarted = Boolean(
@@ -434,7 +451,8 @@ export function interpret(draft: Draft, text: string, now: Date): Interpretation
   if (/\b(reschedule|move (my |the )?appointment|change my appointment)\b/i.test(text)) {
     return { draft: next, action: { type: "reschedule" }, invalidateProposal: true, changedDate, changedTime };
   }
-  if (isAffirmative(text) && !schedulingChange) {
+  const bookingWordForCancel = draft.pending?.type === "cancel" && /\bbook\b/i.test(text);
+  if (isAffirmative(text) && !schedulingChange && !bookingWordForCancel) {
     return { draft: next, action: { type: "affirm" }, invalidateProposal: false, changedDate: false, changedTime: false };
   }
 
